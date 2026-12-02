@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   Share,
   StyleSheet,
@@ -15,6 +16,8 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  ExternalLink,
+  Globe,
   Info,
   RotateCcw,
   Share2,
@@ -157,24 +160,45 @@ export function MessageBubble({
           </View>
         ) : null}
 
-        {/* Saved Contact / Memory Badges */}
+        {/* Saved Contact / Memory / Web Search Badges */}
         {message.toolBadges && message.toolBadges.length > 0 ? (
           <View style={styles.badgesWrap}>
-            {message.toolBadges.map((b) => (
-              <Pressable
-                key={b.id}
-                onPress={onOpenContacts}
-                style={({ pressed }) => [
-                  styles.savedBadge,
-                  pressed && { opacity: 0.8 },
-                ]}
-              >
-                <CheckCircle2 size={13} color={colors.sage} />
-                <Text style={styles.savedBadgeText} numberOfLines={1}>
-                  {b.label}
-                </Text>
-              </Pressable>
-            ))}
+            {message.toolBadges.map((b) => {
+              const isWeb = b.kind === "web";
+              return (
+                <Pressable
+                  key={b.id}
+                  onPress={() => {
+                    if (isWeb) {
+                      if (b.url) {
+                        void Linking.openURL(b.url);
+                      }
+                      return;
+                    }
+                    onOpenContacts?.();
+                  }}
+                  style={({ pressed }) => [
+                    isWeb ? styles.webBadge : styles.savedBadge,
+                    pressed && { opacity: 0.8 },
+                  ]}
+                >
+                  {isWeb ? (
+                    <Globe size={13} color={colors.sky} />
+                  ) : (
+                    <CheckCircle2 size={13} color={colors.sage} />
+                  )}
+                  <Text
+                    style={isWeb ? styles.webBadgeText : styles.savedBadgeText}
+                    numberOfLines={1}
+                  >
+                    {b.label}
+                  </Text>
+                  {isWeb && b.url ? (
+                    <ExternalLink size={11} color={colors.sky} />
+                  ) : null}
+                </Pressable>
+              );
+            })}
           </View>
         ) : null}
 
@@ -415,6 +439,24 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "600",
     color: colors.sage,
+    flexShrink: 1,
+  },
+  webBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+    backgroundColor: colors.skySoft,
+    borderWidth: 1,
+    borderColor: colors.skyBorder,
+    maxWidth: "100%",
+  },
+  webBadgeText: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: colors.sky,
     flexShrink: 1,
   },
   actionsList: {

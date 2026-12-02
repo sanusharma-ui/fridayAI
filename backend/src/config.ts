@@ -5,6 +5,7 @@ dotenv.config();
 
 export const PORT = Number(process.env.PORT || 4000);
 export const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
+export const TAVILY_BASE_URL = "https://api.tavily.com";
 
 export const DEFAULT_TEXT_MODEL =
   process.env.DEFAULT_TEXT_MODEL?.trim() || "llama-3.3-70b-versatile";
@@ -13,6 +14,8 @@ export const DEFAULT_VISION_MODEL =
   process.env.DEFAULT_VISION_MODEL?.trim() || "qwen/qwen3.8-27b";
 
 export const SERVER_FALLBACK_GROQ_KEY = process.env.GROQ_API_KEY?.trim() || "";
+export const SERVER_FALLBACK_TAVILY_KEY =
+  process.env.TAVILY_API_KEY?.trim() || "";
 
 /**
  * Lightweight prompt used when NO device/vault tools are relevant (normal chat, coding, Q&A, docs).
@@ -39,7 +42,10 @@ Reply naturally in the user's language (Hinglish, Hindi, or English).
    - Call, WhatsApp, SMS, Email, UPI, Phonebook Save, and Calendar Add display confirmation cards on screen.
    - Never claim the call/message/payment was already sent — say the card is ready below and ask the user to tap **Confirm**.
    - For UPI, require a valid \`@\` VPA (ask the user if unknown).
-5. Emit valid JSON tool calls only — never raw \`<function=...>\` XML tags.`;
+5. **Strict Web Search Discipline**:
+   - Call \`web_search\` ONLY when the answer genuinely requires live/real-time info (news, scores, prices, weather, recent releases), current office-holders, or uncertain factual verification — NEVER for casual chat, coding, math, translation, or timeless knowledge you already know.
+   - Run ONE focused search query (do not repeat similar searches in the same turn) and cite 2–4 key sources as clickable Markdown links \`[Source](url)\`.
+6. Emit valid JSON tool calls only — never raw \`<function=...>\` XML tags.`;
 
 export const CURATED_GROQ_MODELS: GroqModelOption[] = [
   {

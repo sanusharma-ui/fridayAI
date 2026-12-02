@@ -22,6 +22,7 @@ import {
   Eye,
   EyeOff,
   Gauge,
+  Globe,
   KeyRound,
   RefreshCw,
   Server,
@@ -34,6 +35,7 @@ import {
   checkBackendHealth,
   getAutoDetectedBackendUrl,
   verifyGroqKeyWithBackend,
+  verifyTavilyKeyWithBackend,
 } from "../services/api";
 import {
   DEFAULT_TOKEN_BUDGET,
@@ -69,6 +71,13 @@ export function SettingsModal({
 
   const [apiKeyInput, setApiKeyInput] = useState(settings.groqApiKey);
   const [showKey, setShowKey] = useState(false);
+  const [tavilyKeyInput, setTavilyKeyInput] = useState(
+    settings.tavilyApiKey || ""
+  );
+  const [showTavilyKey, setShowTavilyKey] = useState(false);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(
+    settings.webSearchEnabled !== false
+  );
   const [backendUrlInput, setBackendUrlInput] = useState(settings.backendUrl);
   const [selectedModel, setSelectedModel] = useState(settings.selectedModel);
   const [selectedVisionModel, setSelectedVisionModel] = useState(
@@ -78,6 +87,12 @@ export function SettingsModal({
 
   const [verifyingKey, setVerifyingKey] = useState(false);
   const [keyStatus, setKeyStatus] = useState<{
+    type: "idle" | "success" | "error";
+    message: string;
+  }>({ type: "idle", message: "" });
+
+  const [verifyingTavilyKey, setVerifyingTavilyKey] = useState(false);
+  const [tavilyKeyStatus, setTavilyKeyStatus] = useState<{
     type: "idle" | "success" | "error";
     message: string;
   }>({ type: "idle", message: "" });
@@ -121,11 +136,14 @@ export function SettingsModal({
   useEffect(() => {
     if (visible) {
       setApiKeyInput(settings.groqApiKey);
+      setTavilyKeyInput(settings.tavilyApiKey || "");
+      setWebSearchEnabled(settings.webSearchEnabled !== false);
       setBackendUrlInput(settings.backendUrl);
       setSelectedModel(settings.selectedModel);
       setSelectedVisionModel(settings.selectedVisionModel);
       setModels(availableModels);
       setShowKey(false);
+      setShowTavilyKey(false);
       setTokenMode(settings.tokenBudget?.mode || "balanced");
       setMaxInputText(
         String(
@@ -154,6 +172,15 @@ export function SettingsModal({
       setKeyStatus(
         settings.groqApiKey && settings.keyVerified
           ? { type: "success", message: "Key verified & active on this phone." }
+          : { type: "idle", message: "" }
+      );
+      setTavilyKeyStatus(
+        settings.tavilyApiKey && settings.tavilyKeyVerified
+          ? {
+              type: "success",
+              message:
+                "Tavily key verified! Primary AI search + DuckDuckGo/Wiki fallback active.",
+            }
           : { type: "idle", message: "" }
       );
       setBackendTestMsg({ type: "idle", message: "" });
@@ -267,6 +294,14 @@ export function SettingsModal({
     await onSaveSettings(
       {
         groqApiKey: cleanKey,
+        tavilyApiKey: tavilyKeyInput.trim(),
+        tavilyKeyVerified:
+          tavilyKeyInput.trim() === settings.tavilyApiKey
+            ? settings.tavilyKeyVerified && Boolean(tavilyKeyInput.trim())
+            : Boolean(
+                tavilyKeyStatus.type === "success" && tavilyKeyInput.trim()
+              ),
+        webSearchEnabled,
         backendUrl: backendUrlInput.trim(),
         selectedModel: nextTextModel,
         selectedVisionModel: nextVisModel,
@@ -279,6 +314,79 @@ export function SettingsModal({
     setKeyStatus({
       type: "success",
       message: `Verified & saved (${nextModels.length} Groq models available)`,
+    });
+  }
+
+  async function handlePasteTavilyKey() {
+    try {
+      const text = await Clipboard.getStringAsync();
+      if (text?.trim()) {
+        setTavilyKeyInput(text.trim());
+        setTavilyKeyStatus({ type: "idle", message: "" });
+      }
+    } catch {
+      // Clipboard unavailable
+    }
+  }
+
+  function handleClearTavilyKey() {
+    setTavilyKeyInput("");
+    setTavilyKeyStatus({
+      type: "idle",
+      message:
+        "Tavily key cleared — Free DuckDuckGo + Wikipedia fallback will be used. Tap Save Settings to apply.",
+    });
+  }
+
+  async function handleVerifyTavilyKey() {
+    const cleanTavily = tavilyKeyInput.trim();
+    if (!cleanTavily) {
+      setTavilyKeyStatus({
+        type: "error",
+        message: "Please enter or paste your Tavily API key (tvly-...) first.",
+      });
+      return;
+    }
+
+    setVerifyingTavilyKey(true);
+    setTavilyKeyStatus({ type: "idle", message: "" });
+
+    const res = await verifyTavilyKeyWithBackend(backendUrlInput, cleanTavily);
+    setVerifyingTavilyKey(false);
+
+    if (!res.valid) {
+      setTavilyKeyStatus({
+        type: "error",
+        message: res.error || "Invalid Tavily API key.",
+      });
+      return;
+    }
+
+    const cleanGroq = apiKeyInput.trim();
+    const groqUnchanged = cleanGroq === settings.groqApiKey;
+
+    await onSaveSettings(
+      {
+        groqApiKey: cleanGroq,
+        tavilyApiKey: cleanTavily,
+        tavilyKeyVerified: true,
+        webSearchEnabled,
+        backendUrl: backendUrlInput.trim(),
+        selectedModel,
+        selectedVisionModel,
+        keyVerified: groqUnchanged
+          ? settings.keyVerified && Boolean(cleanGroq)
+          : Boolean(keyStatus.type === "success" && cleanGroq),
+        tokenBudget: buildTokenBudgetPayload(),
+      },
+      models
+    );
+
+    setTavilyKeyStatus({
+      type: "success",
+      message:
+        res.message ||
+        "Tavily API key verified & saved! DuckDuckGo + Wikipedia fallback stays ready.",
     });
   }
 
@@ -305,9 +413,16 @@ export function SettingsModal({
     setSaving(true);
     const cleanKey = apiKeyInput.trim();
     const keyUnchanged = cleanKey === settings.groqApiKey;
+    const cleanTavily = tavilyKeyInput.trim();
+    const tavilyUnchanged = cleanTavily === settings.tavilyApiKey;
     await onSaveSettings(
       {
         groqApiKey: cleanKey,
+        tavilyApiKey: cleanTavily,
+        tavilyKeyVerified: tavilyUnchanged
+          ? settings.tavilyKeyVerified && Boolean(cleanTavily)
+          : Boolean(tavilyKeyStatus.type === "success" && cleanTavily),
+        webSearchEnabled,
         backendUrl: backendUrlInput.trim(),
         selectedModel,
         selectedVisionModel,
@@ -482,6 +597,181 @@ export function SettingsModal({
                   ]}
                 >
                   {keyStatus.message}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          {/* WEB SEARCH (TAVILY BYOK + FREE FALLBACK) */}
+          <View style={styles.card}>
+            <View style={styles.cardHeaderRow}>
+              <View style={styles.iconBadgeSky}>
+                <Globe size={18} color={colors.sky} />
+              </View>
+              <View style={styles.cardHeaderText}>
+                <Text style={styles.cardTitle}>
+                  Live Web Search (Tavily BYOK)
+                </Text>
+                <Text style={styles.cardSubtitle}>
+                  Searches only when live facts are needed · DuckDuckGo + Wiki fallback
+                </Text>
+              </View>
+            </View>
+
+            <View style={[styles.modeSegment, { marginBottom: 12 }]}>
+              <Pressable
+                onPress={() => setWebSearchEnabled(true)}
+                style={[
+                  styles.modeSegmentBtn,
+                  webSearchEnabled && styles.modeSegmentBtnActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.modeSegmentText,
+                    webSearchEnabled && styles.modeSegmentTextActive,
+                  ]}
+                >
+                  Smart Auto (Recommended)
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setWebSearchEnabled(false)}
+                style={[
+                  styles.modeSegmentBtn,
+                  !webSearchEnabled && styles.modeSegmentBtnActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.modeSegmentText,
+                    !webSearchEnabled && styles.modeSegmentTextActive,
+                  ]}
+                >
+                  Off
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.currentKeyBanner}>
+              <ShieldCheck
+                size={14}
+                color={tavilyKeyInput.trim() ? colors.sage : colors.sky}
+              />
+              <Text style={styles.currentKeyText}>
+                {tavilyKeyInput.trim()
+                  ? `Tavily Key: ${maskApiKey(tavilyKeyInput)}`
+                  : "Free Fallback Active (DuckDuckGo + Wikipedia)"}
+              </Text>
+            </View>
+
+            <View style={styles.keyInputWrap}>
+              <TextInput
+                value={tavilyKeyInput}
+                onChangeText={(val) => {
+                  setTavilyKeyInput(val);
+                  if (tavilyKeyStatus.type !== "idle") {
+                    setTavilyKeyStatus({ type: "idle", message: "" });
+                  }
+                }}
+                placeholder="tvly-xxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                placeholderTextColor={colors.subtle}
+                secureTextEntry={!showTavilyKey}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={styles.keyInput}
+              />
+              <Pressable
+                onPress={() => setShowTavilyKey((s) => !s)}
+                style={styles.inputIconBtn}
+              >
+                {showTavilyKey ? (
+                  <EyeOff size={18} color={colors.muted} />
+                ) : (
+                  <Eye size={18} color={colors.muted} />
+                )}
+              </Pressable>
+            </View>
+
+            <View style={styles.keyActionRow}>
+              <Pressable
+                onPress={handlePasteTavilyKey}
+                style={({ pressed }) => [
+                  styles.secondarySmallBtn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <ClipboardPaste size={14} color={colors.textSecondary} />
+                <Text style={styles.secondarySmallBtnText}>Paste</Text>
+              </Pressable>
+
+              {tavilyKeyInput.length > 0 && (
+                <Pressable
+                  onPress={handleClearTavilyKey}
+                  style={({ pressed }) => [
+                    styles.dangerSmallBtn,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Trash2 size={14} color={colors.danger} />
+                  <Text style={styles.dangerSmallBtnText}>Clear</Text>
+                </Pressable>
+              )}
+
+              <Pressable
+                onPress={() => Linking.openURL("https://app.tavily.com")}
+                style={({ pressed }) => [
+                  styles.linkSmallBtn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.linkSmallBtnText}>Get Tavily Key</Text>
+                <ExternalLink size={13} color={colors.sky} />
+              </Pressable>
+            </View>
+
+            <Pressable
+              onPress={handleVerifyTavilyKey}
+              disabled={verifyingTavilyKey}
+              style={({ pressed }) => [
+                styles.verifyBtn,
+                verifyingTavilyKey && styles.disabledBtn,
+                pressed && !verifyingTavilyKey && styles.pressed,
+              ]}
+            >
+              {verifyingTavilyKey ? (
+                <ActivityIndicator size="small" color="#062118" />
+              ) : (
+                <CheckCircle2 size={17} color="#062118" />
+              )}
+              <Text style={styles.verifyBtnText}>
+                {verifyingTavilyKey
+                  ? "Verifying Tavily Key…"
+                  : "Verify & Save Tavily Key"}
+              </Text>
+            </Pressable>
+
+            {tavilyKeyStatus.message ? (
+              <View
+                style={[
+                  styles.feedbackBox,
+                  tavilyKeyStatus.type === "success" && styles.feedbackSuccess,
+                  tavilyKeyStatus.type === "error" && styles.feedbackError,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.feedbackText,
+                    tavilyKeyStatus.type === "success" && {
+                      color: colors.sage,
+                    },
+                    tavilyKeyStatus.type === "error" && {
+                      color: colors.danger,
+                    },
+                  ]}
+                >
+                  {tavilyKeyStatus.message}
                 </Text>
               </View>
             ) : null}

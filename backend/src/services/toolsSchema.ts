@@ -387,7 +387,7 @@ const APPS_NAV_TOOLS: GroqToolDefinition[] = [
     function: {
       name: "open_app_or_media_search",
       description:
-        "Open installed app (Blinkit, Zomato, Swiggy, Instagram, Uber, Calculator, etc.), search YouTube/Spotify, or open URL/Google search.",
+        "Launch an installed phone app (Blinkit, Zomato, Swiggy, Instagram, Uber, Calculator, etc.), play/search on YouTube or Spotify, or open a URL in the external browser ONLY when the user asks to open/launch an app or browser. To answer informational or live web questions in chat, use web_search instead.",
       parameters: {
         type: "object",
         properties: {
@@ -481,12 +481,50 @@ const SYSTEM_GALLERY_TOOLS: GroqToolDefinition[] = [
   },
 ];
 
+// 6. LIVE WEB SEARCH (Tavily Primary + DuckDuckGo & Wikipedia Fallback)
+const WEB_SEARCH_TOOLS: GroqToolDefinition[] = [
+  {
+    type: "function",
+    function: {
+      name: "web_search",
+      description:
+        "Search the live web (Tavily AI Search with DuckDuckGo & Wikipedia fallback) ONLY when the user asks for real-time/current info (news, live scores, weather, stock/gold/crypto prices, recent releases, current office-holders), specific verifiable facts/URLs you are unsure about, or explicitly asks to search online. NEVER call this for casual chat, coding, math, translation, or timeless concepts you already know.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description:
+              "Focused, high-signal search query (e.g. 'IPL today match live score', '24k gold price India today').",
+          },
+          topic: {
+            type: "string",
+            enum: ["general", "news", "finance"],
+            description:
+              "Use 'news' for breaking/recent events, 'finance' for markets/rates/stocks, or 'general' (default).",
+          },
+          timeRange: {
+            type: "string",
+            enum: ["day", "week", "month", "year"],
+            description:
+              "Optional freshness filter ('day' for today/live, 'week' for recent updates). Omit for general lookups.",
+          },
+        },
+        required: ["query"],
+      },
+    },
+  },
+];
+
+export const SERVER_SIDE_TOOL_NAMES = new Set<string>(["web_search"]);
+
 export const FRIDAY_TOOLS: GroqToolDefinition[] = [
   ...CONTACTS_VAULT_TOOLS,
   ...COMM_PAY_TOOLS,
   ...SCHEDULE_TOOLS,
   ...APPS_NAV_TOOLS,
   ...SYSTEM_GALLERY_TOOLS,
+  ...WEB_SEARCH_TOOLS,
 ];
 
 const CONTACTS_REGEX =
@@ -499,7 +537,7 @@ const SCHEDULE_REGEX =
   /\b(alarm|timer|stopwatch|countdown|remind|reminder|yaad\s+dila|notification|alert|calendar|schedule|meeting|appointment|event|free\s+time|aaj\s+ka\s+plan|kal\s+ka\s+plan|subah\s+\d|shaam\s+\d|raat\s+\d|\d+\s*(min|minute|ghante|hour|sec|second)\s*(baad|ka|ke))/i;
 
 const APPS_NAV_REGEX =
-  /\b(map|maps|route|rasta|direction|directions|navigate|navigation|nearest|nearby|kahan\s+hai|petrol|atm|hospital|youtube|yt\b|video|song|gaana|music|play\s+|chala\s+de|chalao|spotify|google\s+pe|search\s+kar|open\s+|khol|kholo|launch|blinkit|zomato|swiggy|zepto|instagram|insta|telegram|uber|ola|rapido|irctc|train|amazon|flipkart|myntra|calculator|camera)/i;
+  /\b(map|maps|route|rasta|direction|directions|navigate|navigation|nearest|nearby|kahan\s+hai|petrol\s+pump|atm|hospital|youtube|yt\b|video|song|gaana|music|play\s+|chala\s+de|chalao|spotify|open\s+chrome|open\s+browser|open\s+google|open\s+|khol|kholo|launch|blinkit|zomato|swiggy|zepto|instagram|insta|telegram|uber|ola|rapido|irctc|amazon|flipkart|myntra|calculator|camera)/i;
 
 const SYSTEM_GALLERY_REGEX =
   /\b(battery|charge|charging|brightness|screen\s+light|dim|wifi|wi-fi|bluetooth|hotspot|airplane|location\s+setting|setting|settings|storage|clipboard|copied|copy\s+kiya|copy\s+kar|paste|screenshot|gallery|last\s+photo|latest\s+photo|recent\s+photo|screen\s+padh)/i;
@@ -507,18 +545,64 @@ const SYSTEM_GALLERY_REGEX =
 const PAGINATION_FOLLOWUP_REGEX =
   /\b(aur\s+dikha|aur\s+bata|next\s+page|show\s+more|more\s+contacts|baaki|agla|next\s+\d+|continue|haan|yes|ok\s+kar|usse|unko|isko|usko)/i;
 
+// Smart Web Search Intent Gate — prevents unnecessary searches on casual chat, coding, math, or device tasks
+const CHITCHAT_ONLY_REGEX =
+  /^(hi+|hello+|hey+|hlw|namaste|salam|good\s+(morning|afternoon|evening|night)|gm|gn|kaise\s+ho|kya\s+haal(\s+hai)?|whats?\s*up|sup|thanks?|thank\s+you|shukriya|dhanyawad|ok+|okay|acha|accha|theek\s+hai|nice|cool|great|awesome|bye+|tata|who\s+are\s+you|tum\s+kaun\s+ho)[!?.~\s]*$/i;
+
+const PURE_CODE_MATH_CREATIVE_REGEX =
+  /\b(write\s+(a\s+|me\s+)?(code|program|script|function|component|query|essay|poem|story|shayari|joke|email|letter)|debug|refactor|fix\s+(this|my)\s+(code|bug|error)|time\s+complexity|leetcode|binary\s+search|linked\s+list|recursion|translate\s+(this|into|to)|grammar|paraphrase|rewrite\s+this|solve\s+for\s+x|integrate|differentiate)\b/i;
+
+const EXPLICIT_WEB_SEARCH_REGEX =
+  /\b(web\s*search|search\s+(online|the\s+web|on\s+google|on\s+internet|kar|karo|karke)|google\s+(kar|karo|karke|pe\s+search|pe\s+dekh)|internet\s+(se|pe|par)|online\s+(check|search|dekh|pata)|look\s*up|tavily|duckduckgo|wikipedia|wiki\b|fact[\s-]*check|official\s+(website|site|link)|source\s+link|dhundh\s+ke\s+bata|pata\s+kar(ke)?\s+bata)/i;
+
+const LIVE_WORLD_FACTS_REGEX =
+  /\b(latest|current|currently|breaking|headline|headlines|news|khabar|samachar|taaza|hal\s+hi\s+me|recently|right\s+now|live\s+score|score\s+kya|match\s+score|\bvs\.?\s+\w+.*(score|match|playing|win)|scorecard|points\s+table|playing\s*11|ipl\b|world\s+cup|t20|odi\b|test\s+match|cricket\s+match|kon\s+jeeta|kisne\s+jeeta|who\s+won|what\s+happened\s+(in|to|at|today)|weather|mausam|temperature|aqi\b|air\s+quality|rain\s+forecast|baarish|stock\s+price|share\s+price|nifty|sensex|nasdaq|bitcoin|btc\b|ethereum|crypto\s+price|(gold|silver|sona|chandi|petrol|diesel)\s+(ka\s+|ki\s+)?(rate|price|bhav|daam)|\b(ka|ki)\s+(price|rate|bhav|daam)\b|\bprice\s+(of|in\s+india|kya\s+hai|kitna\s+hai)|kitne\s+ka\s+(hai|aata|milta)|on[\s-]road\s+price|exchange\s+rate|usd\s+to\s+inr|dollar\s+(rate|price)|net\s+worth|market\s+cap|ipo\s+gmp|box\s+office|release\s+date|kab\s+(release|launch|aayega|aayegi)|launched\s+in|naya\s+model|ceo\s+of|pm\s+of|prime\s+minister\s+of|president\s+of|chief\s+minister|cm\s+of|governor\s+of|winner\s+of|election\s+result|train\s+status|pnr\s+status|flight\s+status|outage|is\s+\w+\s+down|aaj\s+ka\s+(bhav|rate|mausam|match|news|score|weather)|2025|2026|2027)\b/i;
+
+function shouldAttachWebSearchTool(params: {
+  currentText: string;
+  recentContext: string;
+  hasOtherDeviceIntent: boolean;
+}): boolean {
+  const { currentText, recentContext, hasOtherDeviceIntent } = params;
+  if (!currentText || currentText.length < 3) return false;
+  if (CHITCHAT_ONLY_REGEX.test(currentText)) return false;
+
+  // Explicit request to search the web / Wikipedia / Google always enables web_search
+  if (EXPLICIT_WEB_SEARCH_REGEX.test(currentText)) return true;
+
+  // Avoid attaching web_search on pure coding/math/creative prompts unless live/recent years or explicit search are mentioned
+  if (
+    PURE_CODE_MATH_CREATIVE_REGEX.test(currentText) &&
+    !/\b(latest\s+version|changelog|2025|2026|2027|docs\s+online)\b/i.test(currentText)
+  ) {
+    return false;
+  }
+
+  // If the prompt is already a local phone command (e.g. "mummy ko call kar", "subah 7 ka alarm"),
+  // only attach web_search if the current message ALSO clearly asks for live world facts
+  if (hasOtherDeviceIntent) {
+    return LIVE_WORLD_FACTS_REGEX.test(currentText);
+  }
+
+  return (
+    LIVE_WORLD_FACTS_REGEX.test(recentContext) ||
+    EXPLICIT_WEB_SEARCH_REGEX.test(recentContext)
+  );
+}
+
 /**
  * Smart Intent-Aware Tool Selector:
  * - Returns `[]` (ZERO tool schemas -> saves ~90% prompt tokens & prevents unwanted tool calls!)
  *   when the user's message is normal chat, coding, math, or general knowledge.
- * - Returns ONLY the relevant compact domain tools (~4-10 tools) when device/personal intent is present!
+ * - Returns ONLY the relevant compact domain tools (~1-10 tools) when device/personal/live-web intent is present!
  */
 export function selectRelevantTools(params: {
   userMessage: string;
   history: ConversationTurn[];
   agentMessages?: AgentLoopMessage[];
+  webSearchEnabled?: boolean;
 }): GroqToolDefinition[] {
-  const { userMessage, history, agentMessages } = params;
+  const { userMessage, history, agentMessages, webSearchEnabled = true } = params;
   const currentText = userMessage.trim();
 
   // Collect any tools already invoked in the active multi-step loop so Groq validates prior tool_calls
@@ -555,6 +639,8 @@ export function selectRelevantTools(params: {
   const matchSchedule = SCHEDULE_REGEX.test(recentContext);
   const matchAppsNav = APPS_NAV_REGEX.test(recentContext);
   const matchSystem = SYSTEM_GALLERY_REGEX.test(recentContext);
+  const hasOtherDeviceIntent =
+    matchContacts || matchComm || matchSchedule || matchAppsNav || matchSystem;
 
   if (matchContacts) {
     addGroup(CONTACTS_VAULT_TOOLS);
@@ -583,6 +669,17 @@ export function selectRelevantTools(params: {
   }
   if (matchSystem) {
     addGroup(SYSTEM_GALLERY_TOOLS);
+  }
+
+  if (
+    webSearchEnabled &&
+    shouldAttachWebSearchTool({
+      currentText,
+      recentContext,
+      hasOtherDeviceIntent,
+    })
+  ) {
+    addGroup(WEB_SEARCH_TOOLS);
   }
 
   // Ensure any already-called tool in this turn stays in the schema

@@ -559,6 +559,8 @@ function FridayWorkspace() {
           {
             backendUrl: settings.backendUrl,
             apiKey: settings.groqApiKey,
+            tavilyApiKey: settings.tavilyApiKey,
+            webSearchEnabled: settings.webSearchEnabled,
             message: content,
             history,
             attachments: contextAttachments,
@@ -602,6 +604,17 @@ function FridayWorkspace() {
             onNotice: (notice) => {
               collectedNotices = [...collectedNotices, notice];
               patchAssistantMessage({ notices: [...collectedNotices] });
+            },
+            onToolStatus: (label) => {
+              patchAssistantMessage({
+                activeToolLabel: label.trim() ? label : undefined,
+              });
+            },
+            onToolBadge: (badge) => {
+              collectedBadges = [...collectedBadges, badge];
+              patchAssistantMessage({
+                toolBadges: [...collectedBadges],
+              });
             },
             onReasoningDelta: (delta) => {
               rawReasoning += delta;
@@ -650,6 +663,8 @@ function FridayWorkspace() {
               : 8,
           maxClipboardChars:
             settings.tokenBudget?.mode === "custom" ? 3600 : 1800,
+          backendUrl: settings.backendUrl,
+          tavilyApiKey: settings.tavilyApiKey,
         });
 
         if (executed.fetchedAttachments.length > 0) {
@@ -684,7 +699,9 @@ function FridayWorkspace() {
         }
         if (executed.badges.length > 0) {
           collectedBadges = [...collectedBadges, ...executed.badges];
-          void refreshContactsSummary();
+          if (executed.badges.some((b) => b.kind !== "web")) {
+            void refreshContactsSummary();
+          }
         }
 
         patchAssistantMessage({

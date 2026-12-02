@@ -51,12 +51,20 @@ export interface TokenBudgetConfig {
   toolPageSize?: number;
 }
 
+export interface ServerToolBadge {
+  id: string;
+  label: string;
+  kind: "web";
+  url?: string;
+}
+
 export interface ChatRequestBody {
   message?: string;
   history?: ConversationTurn[];
   attachments?: IncomingAttachment[];
   agentMessages?: AgentLoopMessage[];
   enableTools?: boolean;
+  webSearchEnabled?: boolean;
   model?: string;
   visionModel?: string;
   tokenBudget?: TokenBudgetConfig;

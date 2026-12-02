@@ -83,7 +83,8 @@ export interface PendingDeviceAction {
 export interface ToolBadgeItem {
   id: string;
   label: string;
-  kind: "contact" | "memory" | "search" | "update" | "schedule" | "system";
+  kind: "contact" | "memory" | "search" | "update" | "schedule" | "system" | "web";
+  url?: string;
 }
 
 export interface ToolCallPayload {
@@ -158,6 +159,9 @@ export interface TokenBudgetConfig {
 
 export interface AppSettings {
   groqApiKey: string;
+  tavilyApiKey: string;
+  tavilyKeyVerified: boolean;
+  webSearchEnabled: boolean;
   backendUrl: string;
   selectedModel: string;
   selectedVisionModel: string;

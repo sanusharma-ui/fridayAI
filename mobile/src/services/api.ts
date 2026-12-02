@@ -6,6 +6,7 @@ import type {
   Attachment,
   GroqModelOption,
   TokenBudgetConfig,
+  ToolBadgeItem,
   ToolCallPayload,
 } from "../types";
 
@@ -133,9 +134,116 @@ export async function verifyGroqKeyWithBackend(
   }
 }
 
+export interface VerifyTavilyKeyResult {
+  valid: boolean;
+  message?: string;
+  creditsRemaining?: number | null;
+  planLimit?: number | null;
+  error?: string;
+}
+
+export async function verifyTavilyKeyWithBackend(
+  customUrl: string | undefined,
+  tavilyApiKey: string
+): Promise<VerifyTavilyKeyResult> {
+  const baseUrl = resolveBackendBaseUrl(customUrl);
+  const trimmedKey = tavilyApiKey.trim();
+  if (!trimmedKey) {
+    return { valid: false, error: "Please enter your Tavily API key first." };
+  }
+
+  try {
+    const res = await fetchWithTimeout(
+      `${baseUrl}/api/verify-tavily-key`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Tavily-Api-Key": trimmedKey,
+        },
+        body: JSON.stringify({ apiKey: trimmedKey }),
+      },
+      15_000
+    );
+
+    const data = await res.json();
+    if (!res.ok || !data?.valid) {
+      return {
+        valid: false,
+        error: data?.error || `Tavily verification failed (HTTP ${res.status}).`,
+      };
+    }
+
+    return {
+      valid: true,
+      message: data.message || "Tavily API key verified!",
+      creditsRemaining: data.creditsRemaining ?? null,
+      planLimit: data.planLimit ?? null,
+    };
+  } catch {
+    return {
+      valid: false,
+      error: `Backend unreachable at ${baseUrl}. Start backend ("cd backend && npm run dev") or check Backend URL in Settings.`,
+    };
+  }
+}
+
+export async function runBackendWebSearch(params: {
+  backendUrl?: string;
+  tavilyApiKey?: string;
+  query: string;
+  topic?: string;
+  timeRange?: string;
+}): Promise<{
+  llmPayload: string;
+  badgeLabel: string;
+  topUrl?: string;
+  fallbackNotice?: string;
+}> {
+  const baseUrl = resolveBackendBaseUrl(params.backendUrl);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (params.tavilyApiKey?.trim()) {
+    headers["X-Tavily-Api-Key"] = params.tavilyApiKey.trim();
+  }
+
+  const res = await fetchWithTimeout(
+    `${baseUrl}/api/web-search`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        query: params.query,
+        topic: params.topic,
+        timeRange: params.timeRange,
+      }),
+    },
+    20_000
+  );
+
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data?.error || `Web search failed (HTTP ${res.status}).`);
+  }
+
+  return {
+    llmPayload:
+      typeof data.llmPayload === "string"
+        ? data.llmPayload
+        : JSON.stringify(data),
+    badgeLabel: data.badgeLabel || "Web Search",
+    topUrl: typeof data.topUrl === "string" ? data.topUrl : undefined,
+    fallbackNotice:
+      typeof data.fallbackNotice === "string" ? data.fallbackNotice : undefined,
+  };
+}
+
 export interface SendChatParams {
   backendUrl?: string;
   apiKey: string;
+  tavilyApiKey?: string;
+  webSearchEnabled?: boolean;
   message: string;
   history: { role: "user" | "assistant"; content: string }[];
   attachments: Attachment[];
@@ -150,6 +258,7 @@ export interface SendChatResult {
   response: string;
   reasoning?: string;
   toolCalls?: ToolCallPayload[];
+  toolBadges?: ToolBadgeItem[];
   modelUsed?: string;
   notices?: string[];
   extractedTexts?: Record<string, string>;
@@ -162,6 +271,9 @@ export async function sendChatMessage(params: SendChatParams): Promise<SendChatR
   };
   if (params.apiKey.trim()) {
     headers["X-Groq-Api-Key"] = params.apiKey.trim();
+  }
+  if (params.tavilyApiKey?.trim()) {
+    headers["X-Tavily-Api-Key"] = params.tavilyApiKey.trim();
   }
 
   let res: Response;
@@ -184,6 +296,7 @@ export async function sendChatMessage(params: SendChatParams): Promise<SendChatR
           })),
           agentMessages: params.agentMessages,
           enableTools: params.enableTools,
+          webSearchEnabled: params.webSearchEnabled !== false,
           model: params.model,
           visionModel: params.visionModel,
           tokenBudget: params.tokenBudget,
@@ -204,6 +317,7 @@ export async function sendChatMessage(params: SendChatParams): Promise<SendChatR
     response?: string;
     reasoning?: string;
     toolCalls?: ToolCallPayload[];
+    toolBadges?: ToolBadgeItem[];
     error?: string;
     modelUsed?: string;
     notices?: string[];
@@ -224,6 +338,7 @@ export async function sendChatMessage(params: SendChatParams): Promise<SendChatR
     response: data.response || "",
     reasoning: data.reasoning,
     toolCalls: data.toolCalls,
+    toolBadges: data.toolBadges,
     modelUsed: data.modelUsed,
     notices: data.notices,
     extractedTexts: data.extractedTexts,
@@ -238,6 +353,8 @@ export interface StreamChatCallbacks {
   onNotice?: (notice: string) => void;
   onReasoningDelta?: (delta: string) => void;
   onContentDelta: (delta: string) => void;
+  onToolStatus?: (label: string) => void;
+  onToolBadge?: (badge: ToolBadgeItem) => void;
   onToolCalls?: (payload: {
     assistantContent: string;
     toolCalls: ToolCallPayload[];
@@ -259,6 +376,9 @@ export async function streamChatMessage(
   if (params.apiKey.trim()) {
     headers["X-Groq-Api-Key"] = params.apiKey.trim();
   }
+  if (params.tavilyApiKey?.trim()) {
+    headers["X-Tavily-Api-Key"] = params.tavilyApiKey.trim();
+  }
 
   const bodyPayload = JSON.stringify({
     message: params.message,
@@ -273,6 +393,7 @@ export async function streamChatMessage(
     })),
     agentMessages: params.agentMessages,
     enableTools: params.enableTools,
+    webSearchEnabled: params.webSearchEnabled !== false,
     model: params.model,
     visionModel: params.visionModel,
     tokenBudget: params.tokenBudget,
@@ -301,6 +422,11 @@ export async function streamChatMessage(
       extractedTexts: fallback.extractedTexts,
     });
     if (fallback.reasoning) callbacks.onReasoningDelta?.(fallback.reasoning);
+    if (fallback.toolBadges?.length) {
+      for (const b of fallback.toolBadges) {
+        callbacks.onToolBadge?.(b);
+      }
+    }
     if (fallback.toolCalls?.length) {
       callbacks.onToolCalls?.({
         assistantContent: fallback.response,
@@ -337,6 +463,8 @@ export async function streamChatMessage(
     let evt: {
       type?: string;
       delta?: string;
+      label?: string;
+      badge?: ToolBadgeItem;
       notice?: string;
       notices?: string[];
       extractedTexts?: Record<string, string>;
@@ -361,6 +489,14 @@ export async function streamChatMessage(
         break;
       case "notice":
         if (evt.notice) callbacks.onNotice?.(evt.notice);
+        break;
+      case "tool_status":
+        callbacks.onToolStatus?.(typeof evt.label === "string" ? evt.label : "");
+        break;
+      case "tool_badge":
+        if (evt.badge && evt.badge.label) {
+          callbacks.onToolBadge?.(evt.badge);
+        }
         break;
       case "reasoning":
         if (evt.delta) callbacks.onReasoningDelta?.(evt.delta);

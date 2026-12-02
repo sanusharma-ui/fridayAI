@@ -27,6 +27,7 @@ import {
   openAppOrMediaSearch,
   openMapsNavigation,
 } from "./deviceSystem";
+import { runBackendWebSearch } from "./api";
 
 function makeActionId(): string {
   return `act_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -78,6 +79,8 @@ export function describeToolActivity(toolName: string): string {
       return "Accessing phone clipboard…";
     case "fetch_latest_gallery_image":
       return "Reading latest gallery photo…";
+    case "web_search":
+      return "Searching the web…";
     default:
       return "Running tool…";
   }
@@ -93,6 +96,8 @@ export interface ExecutedToolBatchResult {
 export interface ToolExecutionOptions {
   pageSize?: number;
   maxClipboardChars?: number;
+  backendUrl?: string;
+  tavilyApiKey?: string;
 }
 
 export async function executeClientToolCalls(
@@ -1087,6 +1092,35 @@ export async function executeClientToolCalls(
               metadata: res.metadata,
               error: res.error,
             }),
+          });
+          break;
+        }
+
+        case "web_search": {
+          const query = typeof args.query === "string" ? args.query.trim() : "";
+          const topic =
+            typeof args.topic === "string" ? args.topic : "general";
+          const timeRange =
+            typeof args.timeRange === "string" ? args.timeRange : undefined;
+
+          const res = await runBackendWebSearch({
+            backendUrl: options?.backendUrl,
+            tavilyApiKey: options?.tavilyApiKey,
+            query,
+            topic,
+            timeRange,
+          });
+
+          badges.push({
+            id: makeActionId(),
+            kind: "web",
+            label: res.badgeLabel,
+            url: res.topUrl,
+          });
+
+          toolOutputs.push({
+            toolCallId: call.id,
+            outputJson: res.llmPayload,
           });
           break;
         }

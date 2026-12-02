@@ -8,6 +8,7 @@ import type {
 } from "../types";
 
 const SECURE_GROQ_KEY = "friday_groq_api_key_v1";
+const SECURE_TAVILY_KEY = "friday_tavily_api_key_v1";
 const SETTINGS_STORAGE_KEY = "friday:mobile:settings:v1";
 const MODELS_CACHE_KEY = "friday:mobile:models:v1";
 
@@ -63,6 +64,9 @@ export const DEFAULT_TOKEN_BUDGET: TokenBudgetConfig = {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   groqApiKey: "",
+  tavilyApiKey: "",
+  tavilyKeyVerified: false,
+  webSearchEnabled: true,
   backendUrl: "",
   selectedModel: "llama-3.3-70b-versatile",
   selectedVisionModel: "qwen/qwen3.8-27b",
@@ -125,14 +129,20 @@ export async function loadSettings(): Promise<AppSettings> {
       : {};
 
     let groqApiKey = "";
+    let tavilyApiKey = "";
     if (await canUseSecureStore()) {
       groqApiKey = (await SecureStore.getItemAsync(SECURE_GROQ_KEY)) || "";
+      tavilyApiKey = (await SecureStore.getItemAsync(SECURE_TAVILY_KEY)) || "";
     } else {
       groqApiKey = (await AsyncStorage.getItem(SECURE_GROQ_KEY)) || "";
+      tavilyApiKey = (await AsyncStorage.getItem(SECURE_TAVILY_KEY)) || "";
     }
 
     return {
       groqApiKey: groqApiKey.trim(),
+      tavilyApiKey: tavilyApiKey.trim(),
+      tavilyKeyVerified: Boolean(parsed.tavilyKeyVerified && tavilyApiKey.trim()),
+      webSearchEnabled: parsed.webSearchEnabled !== false,
       backendUrl:
         typeof parsed.backendUrl === "string" ? parsed.backendUrl.trim() : "",
       selectedModel:
@@ -154,6 +164,7 @@ export async function loadSettings(): Promise<AppSettings> {
 
 export async function saveSettings(settings: AppSettings): Promise<void> {
   const cleanKey = settings.groqApiKey.trim();
+  const cleanTavilyKey = (settings.tavilyApiKey || "").trim();
 
   if (await canUseSecureStore()) {
     if (cleanKey) {
@@ -161,11 +172,21 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
     } else {
       await SecureStore.deleteItemAsync(SECURE_GROQ_KEY);
     }
+    if (cleanTavilyKey) {
+      await SecureStore.setItemAsync(SECURE_TAVILY_KEY, cleanTavilyKey);
+    } else {
+      await SecureStore.deleteItemAsync(SECURE_TAVILY_KEY);
+    }
   } else {
     if (cleanKey) {
       await AsyncStorage.setItem(SECURE_GROQ_KEY, cleanKey);
     } else {
       await AsyncStorage.removeItem(SECURE_GROQ_KEY);
+    }
+    if (cleanTavilyKey) {
+      await AsyncStorage.setItem(SECURE_TAVILY_KEY, cleanTavilyKey);
+    } else {
+      await AsyncStorage.removeItem(SECURE_TAVILY_KEY);
     }
   }
 
@@ -177,6 +198,8 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
       settings.selectedVisionModel.trim() ||
       DEFAULT_SETTINGS.selectedVisionModel,
     keyVerified: Boolean(settings.keyVerified && cleanKey),
+    tavilyKeyVerified: Boolean(settings.tavilyKeyVerified && cleanTavilyKey),
+    webSearchEnabled: settings.webSearchEnabled !== false,
     tokenBudget: normalizeTokenBudget(settings.tokenBudget),
   };
 

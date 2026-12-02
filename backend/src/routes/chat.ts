@@ -7,15 +7,28 @@ import {
   streamGroqReply,
 } from "../services/groq.js";
 import { analyzePdfBuffer } from "../services/pdf.js";
+import { SERVER_SIDE_TOOL_NAMES } from "../services/toolsSchema.js";
+import {
+  executeWebSearch,
+  formatWebSearchBadgeLabel,
+  formatWebSearchForLlm,
+  resolveTavilyApiKey,
+  type SearchTimeRange,
+  type SearchTopic,
+} from "../services/webSearch.js";
 import type {
   AgentLoopMessage,
   ChatRequestBody,
   ConversationTurn,
   IncomingAttachment,
+  ServerToolBadge,
   TokenBudgetConfig,
+  ToolCallItem,
 } from "../types.js";
 
 export const chatRouter = Router();
+
+const MAX_SERVER_WEB_SEARCH_ROUNDS = 2;
 
 const DATA_URL_REGEX =
   /^data:(image\/(png|jpeg|jpg|webp|gif)|application\/pdf);base64,([A-Za-z0-9+/=\s]+)$/i;
@@ -30,11 +43,13 @@ class RequestValidationError extends Error {
 
 interface ValidatedInput {
   apiKey: string;
+  tavilyApiKey: string;
   message: string;
   history: ConversationTurn[];
   rawAttachments: IncomingAttachment[];
   agentMessages: AgentLoopMessage[];
   enableTools: boolean;
+  webSearchEnabled: boolean;
   requestedModel?: string;
   requestedVisionModel?: string;
   tokenBudget?: TokenBudgetConfig;
@@ -116,6 +131,7 @@ function sanitizeTokenBudget(raw: unknown): TokenBudgetConfig | undefined {
 
 function validateChatInput(req: Request): ValidatedInput {
   const apiKey = resolveGroqApiKey(req);
+  const tavilyApiKey = resolveTavilyApiKey(req);
   const body = (req.body || {}) as ChatRequestBody;
 
   const message = typeof body.message === "string" ? body.message.trim() : "";
@@ -129,6 +145,7 @@ function validateChatInput(req: Request): ValidatedInput {
       : 3200;
   const agentMessages = sanitizeAgentMessages(body.agentMessages, maxToolChars);
   const enableTools = body.enableTools !== false;
+  const webSearchEnabled = body.webSearchEnabled !== false;
 
   const historyLimit =
     tokenBudget?.mode === "custom" && tokenBudget.maxHistoryTurns
@@ -173,14 +190,103 @@ function validateChatInput(req: Request): ValidatedInput {
 
   return {
     apiKey,
+    tavilyApiKey,
     message,
     history,
     rawAttachments,
     agentMessages,
     enableTools,
+    webSearchEnabled,
     requestedModel: body.model,
     requestedVisionModel: body.visionModel,
     tokenBudget,
+  };
+}
+
+async function runServerWebSearchBatch(params: {
+  toolCalls: ToolCallItem[];
+  tavilyApiKey: string;
+  seenQueries: Set<string>;
+  signal?: AbortSignal;
+}): Promise<{
+  toolOutputs: Array<{ toolCallId: string; content: string }>;
+  badges: ServerToolBadge[];
+  notices: string[];
+}> {
+  const { toolCalls, tavilyApiKey, seenQueries, signal } = params;
+  const toolOutputs: Array<{ toolCallId: string; content: string }> = [];
+  const badges: ServerToolBadge[] = [];
+  const noticesSet = new Set<string>();
+
+  for (const tc of toolCalls) {
+    const args = tc.arguments || {};
+    const query = typeof args.query === "string" ? args.query.trim() : "";
+    const normQuery = query.toLowerCase();
+
+    if (!query) {
+      toolOutputs.push({
+        toolCallId: tc.id,
+        content: JSON.stringify({
+          error: "Empty query passed to web_search.",
+        }),
+      });
+      continue;
+    }
+
+    if (seenQueries.has(normQuery)) {
+      toolOutputs.push({
+        toolCallId: tc.id,
+        content: JSON.stringify({
+          status: "already_searched",
+          instruction:
+            "This exact query was already searched above in this turn. Answer directly from the existing search results without calling web_search again.",
+        }),
+      });
+      continue;
+    }
+
+    seenQueries.add(normQuery);
+
+    const topic: SearchTopic =
+      args.topic === "news" || args.topic === "finance" ? args.topic : "general";
+    const timeRange: SearchTimeRange | undefined =
+      args.timeRange === "day" ||
+      args.timeRange === "week" ||
+      args.timeRange === "month" ||
+      args.timeRange === "year"
+        ? args.timeRange
+        : undefined;
+
+    const searchRes = await executeWebSearch({
+      query,
+      topic,
+      timeRange,
+      maxResults: 5,
+      tavilyApiKey,
+      signal,
+    });
+
+    if (searchRes.fallbackNotice) {
+      noticesSet.add(searchRes.fallbackNotice);
+    }
+
+    badges.push({
+      id: `web_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      kind: "web",
+      label: formatWebSearchBadgeLabel(searchRes),
+      url: searchRes.results[0]?.url,
+    });
+
+    toolOutputs.push({
+      toolCallId: tc.id,
+      content: formatWebSearchForLlm(searchRes),
+    });
+  }
+
+  return {
+    toolOutputs,
+    badges,
+    notices: Array.from(noticesSet),
   };
 }
 
@@ -263,25 +369,104 @@ chatRouter.post("/chat", async (req, res) => {
     const input = validateChatInput(req);
     const files = await processIncomingAttachments(input.rawAttachments, input.message);
 
-    const reply = await generateGroqReply({
-      apiKey: input.apiKey,
-      userMessage: input.message,
-      history: input.history,
-      imageDataUrls: files.imageDataUrls,
-      contextSections: files.contextSections,
-      agentMessages: input.agentMessages,
-      enableTools: input.enableTools,
-      requestedModel: input.requestedModel,
-      requestedVisionModel: input.requestedVisionModel,
-      tokenBudget: input.tokenBudget,
-    });
+    const workingAgentMessages: AgentLoopMessage[] = [...input.agentMessages];
+    const seenQueries = new Set<string>();
+    const allNotices: string[] = [...files.notices];
+    const collectedBadges: ServerToolBadge[] = [];
+
+    let finalResponse = "";
+    let finalReasoning: string | undefined;
+    let clientToolCalls: ToolCallItem[] | undefined;
+    let finalModelUsed = "";
+
+    for (let round = 0; round <= MAX_SERVER_WEB_SEARCH_ROUNDS; round++) {
+      const allowMoreTools =
+        input.enableTools && round < MAX_SERVER_WEB_SEARCH_ROUNDS;
+
+      const reply = await generateGroqReply({
+        apiKey: input.apiKey,
+        userMessage: input.message,
+        history: input.history,
+        imageDataUrls: files.imageDataUrls,
+        contextSections: files.contextSections,
+        agentMessages: workingAgentMessages,
+        enableTools: allowMoreTools,
+        webSearchEnabled:
+          input.webSearchEnabled && round < MAX_SERVER_WEB_SEARCH_ROUNDS,
+        requestedModel: input.requestedModel,
+        requestedVisionModel: input.requestedVisionModel,
+        tokenBudget: input.tokenBudget,
+      });
+
+      allNotices.push(...reply.notices);
+      finalModelUsed = reply.modelUsed;
+      if (reply.reasoning) {
+        finalReasoning = finalReasoning
+          ? `${finalReasoning}\n\n${reply.reasoning}`
+          : reply.reasoning;
+      }
+
+      const calls = reply.toolCalls || [];
+      if (calls.length === 0) {
+        finalResponse = finalResponse
+          ? `${finalResponse}\n\n${reply.response}`.trim()
+          : reply.response;
+        break;
+      }
+
+      const allServerSide = calls.every((tc) =>
+        SERVER_SIDE_TOOL_NAMES.has(tc.name)
+      );
+      if (!allServerSide) {
+        finalResponse = reply.response;
+        clientToolCalls = calls;
+        break;
+      }
+
+      if (reply.response.trim()) {
+        finalResponse = finalResponse
+          ? `${finalResponse}\n\n${reply.response.trim()}`
+          : reply.response.trim();
+      }
+
+      const batch = await runServerWebSearchBatch({
+        toolCalls: calls,
+        tavilyApiKey: input.tavilyApiKey,
+        seenQueries,
+      });
+
+      allNotices.push(...batch.notices);
+      collectedBadges.push(...batch.badges);
+
+      workingAgentMessages.push({
+        role: "assistant",
+        content: reply.response.trim() || null,
+        tool_calls: calls.map((tc) => ({
+          id: tc.id,
+          type: "function" as const,
+          function: {
+            name: tc.name,
+            arguments: tc.rawArguments || JSON.stringify(tc.arguments || {}),
+          },
+        })),
+      });
+
+      for (const out of batch.toolOutputs) {
+        workingAgentMessages.push({
+          role: "tool",
+          tool_call_id: out.toolCallId,
+          content: out.content,
+        });
+      }
+    }
 
     res.json({
-      response: reply.response,
-      reasoning: reply.reasoning,
-      toolCalls: reply.toolCalls,
-      modelUsed: reply.modelUsed,
-      notices: [...files.notices, ...reply.notices],
+      response: finalResponse,
+      reasoning: finalReasoning,
+      toolCalls: clientToolCalls,
+      toolBadges: collectedBadges.length > 0 ? collectedBadges : undefined,
+      modelUsed: finalModelUsed,
+      notices: Array.from(new Set(allNotices)),
       extractedTexts: files.extractedTexts,
       protocol: 4,
     });
@@ -356,40 +541,120 @@ chatRouter.post("/chat/stream", async (req, res) => {
       });
     }
 
-    const result = await streamGroqReply(
-      {
-        apiKey: input.apiKey,
-        userMessage: input.message,
-        history: input.history,
-        imageDataUrls: files.imageDataUrls,
-        contextSections: files.contextSections,
-        agentMessages: input.agentMessages,
-        enableTools: input.enableTools,
-        requestedModel: input.requestedModel,
-        requestedVisionModel: input.requestedVisionModel,
-        tokenBudget: input.tokenBudget,
-      },
-      {
-        onNotice: (notice) => sendEvent({ type: "notice", notice }),
-        onReasoningDelta: (delta) => sendEvent({ type: "reasoning", delta }),
-        onContentDelta: (delta) => sendEvent({ type: "content", delta }),
-      },
-      abortController.signal
-    );
+    const workingAgentMessages: AgentLoopMessage[] = [...input.agentMessages];
+    const seenQueries = new Set<string>();
+    const emittedNotices = new Set<string>(files.notices);
 
-    if (result.toolCalls.length > 0) {
-      sendEvent({
-        type: "tool_calls",
-        assistantContent: result.assistantContent,
+    for (let round = 0; round <= MAX_SERVER_WEB_SEARCH_ROUNDS; round++) {
+      if (abortController.signal.aborted) break;
+
+      const allowMoreTools =
+        input.enableTools && round < MAX_SERVER_WEB_SEARCH_ROUNDS;
+
+      const result = await streamGroqReply(
+        {
+          apiKey: input.apiKey,
+          userMessage: input.message,
+          history: input.history,
+          imageDataUrls: files.imageDataUrls,
+          contextSections: files.contextSections,
+          agentMessages: workingAgentMessages,
+          enableTools: allowMoreTools,
+          webSearchEnabled:
+            input.webSearchEnabled && round < MAX_SERVER_WEB_SEARCH_ROUNDS,
+          requestedModel: input.requestedModel,
+          requestedVisionModel: input.requestedVisionModel,
+          tokenBudget: input.tokenBudget,
+        },
+        {
+          onNotice: (notice) => {
+            if (!emittedNotices.has(notice)) {
+              emittedNotices.add(notice);
+              sendEvent({ type: "notice", notice });
+            }
+          },
+          onReasoningDelta: (delta) => sendEvent({ type: "reasoning", delta }),
+          onContentDelta: (delta) => sendEvent({ type: "content", delta }),
+        },
+        abortController.signal
+      );
+
+      if (result.toolCalls.length === 0) {
+        sendEvent({
+          type: "done",
+          modelUsed: result.modelUsed,
+          durationMs: Date.now() - startedAt,
+        });
+        break;
+      }
+
+      const allServerSide = result.toolCalls.every((tc) =>
+        SERVER_SIDE_TOOL_NAMES.has(tc.name)
+      );
+      if (!allServerSide) {
+        sendEvent({
+          type: "tool_calls",
+          assistantContent: result.assistantContent,
+          toolCalls: result.toolCalls,
+          modelUsed: result.modelUsed,
+        });
+        break;
+      }
+
+      const firstQuery =
+        typeof result.toolCalls[0]?.arguments?.query === "string"
+          ? result.toolCalls[0].arguments.query.trim()
+          : "";
+      const statusLabel = firstQuery
+        ? `Searching web: "${firstQuery.slice(0, 40)}${firstQuery.length > 40 ? "…" : ""}"`
+        : "Searching the web…";
+
+      sendEvent({ type: "tool_status", label: statusLabel });
+
+      if (result.assistantContent.trim()) {
+        sendEvent({ type: "content", delta: "\n\n" });
+      }
+
+      const batch = await runServerWebSearchBatch({
         toolCalls: result.toolCalls,
-        modelUsed: result.modelUsed,
+        tavilyApiKey: input.tavilyApiKey,
+        seenQueries,
+        signal: abortController.signal,
       });
-    } else {
-      sendEvent({
-        type: "done",
-        modelUsed: result.modelUsed,
-        durationMs: Date.now() - startedAt,
+
+      for (const notice of batch.notices) {
+        if (!emittedNotices.has(notice)) {
+          emittedNotices.add(notice);
+          sendEvent({ type: "notice", notice });
+        }
+      }
+
+      for (const badge of batch.badges) {
+        sendEvent({ type: "tool_badge", badge });
+      }
+
+      sendEvent({ type: "tool_status", label: "" });
+
+      workingAgentMessages.push({
+        role: "assistant",
+        content: result.assistantContent.trim() || null,
+        tool_calls: result.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: "function" as const,
+          function: {
+            name: tc.name,
+            arguments: tc.rawArguments || JSON.stringify(tc.arguments || {}),
+          },
+        })),
       });
+
+      for (const out of batch.toolOutputs) {
+        workingAgentMessages.push({
+          role: "tool",
+          tool_call_id: out.toolCallId,
+          content: out.content,
+        });
+      }
     }
   } catch (err) {
     if (!clientClosed) {

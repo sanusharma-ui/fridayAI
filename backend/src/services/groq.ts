@@ -280,6 +280,7 @@ function buildMessagesPayload(params: {
   contextSections: string[];
   agentMessages?: AgentLoopMessage[];
   enableTools?: boolean;
+  webSearchEnabled?: boolean;
   requestedModel?: string;
   requestedVisionModel?: string;
   tokenBudget?: TokenBudgetConfig;
@@ -288,6 +289,7 @@ function buildMessagesPayload(params: {
   hasImages: boolean;
   messages: unknown[];
   activeTools: GroqToolDefinition[];
+  toolChoice: "auto" | "none";
   maxCompletionTokens: number;
 } {
   const {
@@ -297,6 +299,7 @@ function buildMessagesPayload(params: {
     contextSections,
     agentMessages,
     enableTools,
+    webSearchEnabled,
     requestedModel,
     requestedVisionModel,
     tokenBudget,
@@ -308,20 +311,39 @@ function buildMessagesPayload(params: {
     chosenModel = requestedVisionModel?.trim() || DEFAULT_VISION_MODEL;
   }
 
+  const hasPriorAgentToolCalls =
+    Array.isArray(agentMessages) && agentMessages.length > 0;
+
   const activeTools =
-    enableTools !== false && !hasImages
-      ? selectRelevantTools({ userMessage, history, agentMessages })
+    !hasImages && (enableTools !== false || hasPriorAgentToolCalls)
+      ? selectRelevantTools({
+          userMessage,
+          history,
+          agentMessages,
+          webSearchEnabled,
+        })
       : [];
+
+  const toolChoice: "auto" | "none" =
+    enableTools === false ? "none" : "auto";
 
   const maxInputTokens =
     tokenBudget?.mode === "custom" && tokenBudget.maxInputTokens
       ? Math.max(800, Math.min(24000, tokenBudget.maxInputTokens))
       : BALANCED_TOKEN_DEFAULTS.maxInputTokens;
 
+  const hasWebSearchContext =
+    hasPriorAgentToolCalls &&
+    agentMessages!.some(
+      (m) =>
+        m.role === "assistant" &&
+        m.tool_calls?.some((tc) => tc.function?.name === "web_search")
+    );
+
   const maxCompletionTokens = resolveEffectiveMaxCompletionTokens({
     chosenModel,
     userMessage,
-    hasPdfContext: contextSections.length > 0,
+    hasPdfContext: contextSections.length > 0 || hasWebSearchContext,
     tokenBudget,
   });
 
@@ -434,6 +456,7 @@ function buildMessagesPayload(params: {
     hasImages,
     messages,
     activeTools,
+    toolChoice,
     maxCompletionTokens,
   };
 }
@@ -499,6 +522,7 @@ export interface GenerateGroqReplyParams {
   contextSections: string[];
   agentMessages?: AgentLoopMessage[];
   enableTools?: boolean;
+  webSearchEnabled?: boolean;
   requestedModel?: string;
   requestedVisionModel?: string;
   tokenBudget?: TokenBudgetConfig;
@@ -519,7 +543,8 @@ async function callGroqChatCompletions(
   model: string,
   messages: unknown[],
   activeTools: GroqToolDefinition[],
-  maxCompletionTokens: number
+  maxCompletionTokens: number,
+  toolChoice: "auto" | "none" = "auto"
 ): Promise<{
   content: string;
   reasoning?: string;
@@ -534,7 +559,7 @@ async function callGroqChatCompletions(
   };
   if (activeTools.length > 0) {
     payload.tools = activeTools;
-    payload.tool_choice = "auto";
+    payload.tool_choice = toolChoice;
   }
 
   let res: Response;
@@ -621,6 +646,7 @@ export async function generateGroqReply(
     hasImages,
     messages,
     activeTools,
+    toolChoice,
     maxCompletionTokens,
   } = buildMessagesPayload(params);
 
@@ -635,7 +661,8 @@ export async function generateGroqReply(
       chosenModel,
       messages,
       activeTools,
-      maxCompletionTokens
+      maxCompletionTokens,
+      toolChoice
     );
     const { cleanText, reasoning: tagReasoning } = stripReasoningBlocks(content);
     return {
@@ -662,7 +689,8 @@ export async function generateGroqReply(
         FAST_TPM_FALLBACK_MODEL,
         messages,
         activeTools,
-        Math.min(maxCompletionTokens, 900)
+        Math.min(maxCompletionTokens, 900),
+        toolChoice
       );
       notices.push(
         `Primary model hit Groq TPM limit — answered via ${FAST_TPM_FALLBACK_MODEL}.`
@@ -695,7 +723,8 @@ export async function generateGroqReply(
           fallbackCandidate,
           messages,
           activeTools,
-          maxCompletionTokens
+          maxCompletionTokens,
+          toolChoice
         );
         notices.push(`Switched automatically to active Groq model: ${modelUsed}`);
         const { cleanText, reasoning: tagReasoning } = stripReasoningBlocks(content);
@@ -816,7 +845,8 @@ async function openGroqStreamResponse(
   activeTools: GroqToolDefinition[],
   maxCompletionTokens: number,
   temperature = 0.5,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  toolChoice: "auto" | "none" = "auto"
 ): Promise<Response> {
   const timeoutSignal = AbortSignal.timeout(95_000);
   const combinedSignal = signal
@@ -832,7 +862,7 @@ async function openGroqStreamResponse(
   };
   if (activeTools.length > 0) {
     payload.tools = activeTools;
-    payload.tool_choice = "auto";
+    payload.tool_choice = toolChoice;
   }
 
   let res: Response;
@@ -888,6 +918,7 @@ export async function streamGroqReply(
     hasImages,
     messages,
     activeTools: initialTools,
+    toolChoice,
     maxCompletionTokens,
   } = buildMessagesPayload(params);
 
@@ -903,7 +934,8 @@ export async function streamGroqReply(
       activeTools,
       maxCompletionTokens,
       0.5,
-      signal
+      signal,
+      toolChoice
     );
   } catch (err) {
     if (
@@ -920,7 +952,8 @@ export async function streamGroqReply(
         activeTools,
         Math.min(maxCompletionTokens, 900),
         0.4,
-        signal
+        signal,
+        toolChoice
       );
       callbacks.onNotice?.(
         `Primary model hit Groq TPM limit — switched to ${FAST_TPM_FALLBACK_MODEL} for instant reply.`
@@ -941,7 +974,8 @@ export async function streamGroqReply(
         activeTools,
         maxCompletionTokens,
         0.1,
-        signal
+        signal,
+        toolChoice
       );
       activeModel = DEFAULT_TEXT_MODEL;
     } else if (
@@ -959,7 +993,8 @@ export async function streamGroqReply(
           activeTools,
           maxCompletionTokens,
           0.4,
-          signal
+          signal,
+          toolChoice
         );
       } else {
         activeTools = [];
@@ -989,7 +1024,8 @@ export async function streamGroqReply(
           activeTools,
           maxCompletionTokens,
           0.5,
-          signal
+          signal,
+          toolChoice
         );
         callbacks.onNotice?.(`Switched automatically to active Groq model: ${activeModel}`);
       } else {
