@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ArrowDownLeft,
   ArrowLeft,
@@ -20,7 +20,6 @@ import {
   BookUser,
   Cake,
   Check,
-  ChevronRight,
   IndianRupee,
   MessageCircle,
   MessageSquareText,
@@ -30,7 +29,6 @@ import {
   Search,
   StickyNote,
   Trash2,
-  UserPlus,
   Users,
   X,
 } from "lucide-react-native";
@@ -72,6 +70,7 @@ export function ContactsModal({
   onDataChanged,
 }: ContactsModalProps) {
   const { horizontalPad, contentMaxWidth } = useResponsive();
+  const insets = useSafeAreaInsets();
 
   const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
@@ -375,58 +374,82 @@ export function ContactsModal({
       : null,
   ];
 
+  const openNewForTab = () =>
+    tab === "contacts"
+      ? openNewContactForm()
+      : openNewMemoryForm("ledger");
+
   return (
     <Modal
       visible={visible}
-      animationType="slide"
-      presentationStyle={Platform.OS === "ios" ? "pageSheet" : "fullScreen"}
+      animationType="fade"
+      transparent
+      statusBarTranslucent
+      presentationStyle="overFullScreen"
       onRequestClose={onClose}
     >
-      <SafeAreaView style={styles.safeArea} edges={["top", "bottom"]}>
-        {/* Header */}
-        <View style={[styles.header, { paddingHorizontal: horizontalPad }]}>
-          {selectedContact ||
-          showContactForm ||
-          showMemoryForm ||
-          showPhonebookImport ? (
+      <View style={styles.modalOverlay}>
+        <Pressable
+          accessibilityLabel="Close Contacts & Vault"
+          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+        />
+        <SafeAreaView
+          style={[styles.safeArea, { marginTop: insets.top + 8 }]}
+          edges={["bottom"]}
+        >
+          <View style={styles.dragHandleWrap}>
+            <View style={styles.dragHandle} />
+          </View>
+          {/* Header */}
+          <View style={[styles.header, { paddingHorizontal: horizontalPad }]}>
+            {selectedContact ||
+            showContactForm ||
+            showMemoryForm ||
+            showPhonebookImport ? (
+              <Pressable
+                accessibilityLabel="Go back"
+                onPress={() => {
+                  if (showPhonebookImport) setShowPhonebookImport(false);
+                  else if (showMemoryForm) setShowMemoryForm(false);
+                  else if (showContactForm) setShowContactForm(false);
+                  else setSelectedContact(null);
+                }}
+                style={styles.iconBtn}
+              >
+                <ArrowLeft size={20} color={colors.text} />
+              </Pressable>
+            ) : (
+              <View style={styles.headerSpacer} />
+            )}
+
+            <View style={styles.headerCenter}>
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                {showPhonebookImport
+                  ? "Import from Phonebook"
+                  : showContactForm
+                  ? editingContact
+                    ? "Edit Contact"
+                    : "New Contact"
+                  : showMemoryForm
+                  ? "Add Note or Hisaab"
+                  : selectedContact
+                  ? selectedContact.name
+                  : "Contacts & Vault"}
+              </Text>
+              <Text style={styles.headerSub}>Stored privately on your phone</Text>
+            </View>
+
             <Pressable
-              onPress={() => {
-                if (showPhonebookImport) setShowPhonebookImport(false);
-                else if (showMemoryForm) setShowMemoryForm(false);
-                else if (showContactForm) setShowContactForm(false);
-                else setSelectedContact(null);
-              }}
+              accessibilityLabel="Close Contacts & Vault"
+              accessibilityRole="button"
+              hitSlop={4}
+              onPress={onClose}
               style={styles.iconBtn}
             >
-              <ArrowLeft size={20} color={colors.text} />
+              <X size={20} color={colors.textSecondary} />
             </Pressable>
-          ) : (
-            <View style={styles.headerIconBadge}>
-              <Users size={18} color={colors.sky} />
-            </View>
-          )}
-
-          <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle} numberOfLines={1}>
-              {showPhonebookImport
-                ? "Import from Phonebook"
-                : showContactForm
-                ? editingContact
-                  ? "Edit Contact"
-                  : "New Contact"
-                : showMemoryForm
-                ? "Add Note or Hisaab"
-                : selectedContact
-                ? selectedContact.name
-                : "Contacts & Vault"}
-            </Text>
-            <Text style={styles.headerSub}>Stored privately on your phone</Text>
           </View>
-
-          <Pressable onPress={onClose} style={styles.iconBtn}>
-            <X size={20} color={colors.textSecondary} />
-          </Pressable>
-        </View>
 
         {/* SUBVIEW 1: CONTACT FORM */}
         {showContactForm ? (
@@ -877,46 +900,53 @@ export function ContactsModal({
           /* SUBVIEW 4: MAIN DASHBOARD */
           <View style={styles.flex}>
             <View style={responsiveContainerStyle}>
-              {/* 3 Colorful Metric Cards */}
+              {/* Money at a glance */}
               <View style={styles.summaryRow}>
-                <View style={[styles.summaryBox, styles.summarySky]}>
+                <Pressable
+                  accessibilityLabel={`To pay ₹${pendingPayable.toLocaleString("en-IN")}`}
+                  onPress={() => undefined}
+                  style={({ pressed }) => [
+                    styles.summaryBox,
+                    styles.summaryDanger,
+                    pressed && styles.summaryPressed,
+                  ]}
+                >
                   <View style={styles.summaryTopRow}>
-                    <Users size={13} color={colors.sky} />
-                    <Text style={[styles.summaryLabel, { color: colors.sky }]}>
-                      People
-                    </Text>
-                  </View>
-                  <Text style={styles.summaryValue}>{contacts.length}</Text>
-                </View>
-
-                <View style={[styles.summaryBox, styles.summaryDanger]}>
-                  <View style={styles.summaryTopRow}>
-                    <ArrowUpRight size={13} color={colors.danger} />
-                    <Text
-                      style={[styles.summaryLabel, { color: colors.danger }]}
-                    >
+                    <ArrowUpRight size={14} color={colors.danger} />
+                    <Text style={[styles.summaryLabel, { color: colors.danger }]}>
                       To Pay
                     </Text>
                   </View>
-                  <Text style={[styles.summaryValue, { color: colors.danger }]}>
-                    ₹{pendingPayable}
+                  <Text style={[styles.summaryValue, styles.tabularAmount, { color: colors.danger }]} numberOfLines={1}>
+                    ₹{pendingPayable.toLocaleString("en-IN")}
                   </Text>
-                </View>
+                </Pressable>
 
-                <View style={[styles.summaryBox, styles.summaryEmerald]}>
+                <Pressable
+                  accessibilityLabel={`To collect ₹${pendingReceivable.toLocaleString("en-IN")}`}
+                  onPress={() => undefined}
+                  style={({ pressed }) => [
+                    styles.summaryBox,
+                    styles.summaryEmerald,
+                    pressed && styles.summaryPressed,
+                  ]}
+                >
                   <View style={styles.summaryTopRow}>
-                    <ArrowDownLeft size={13} color={colors.sage} />
+                    <ArrowDownLeft size={14} color={colors.sage} />
                     <Text style={[styles.summaryLabel, { color: colors.sage }]}>
                       To Collect
                     </Text>
                   </View>
-                  <Text style={[styles.summaryValue, { color: colors.sage }]}>
-                    ₹{pendingReceivable}
+                  <Text style={[styles.summaryValue, styles.tabularAmount, { color: colors.sage }]} numberOfLines={1}>
+                    ₹{pendingReceivable.toLocaleString("en-IN")}
                   </Text>
-                </View>
+                </Pressable>
               </View>
+              <Text style={styles.peopleHint}>
+                {contacts.length} {contacts.length === 1 ? "person" : "people"} in your vault
+              </Text>
 
-              {/* Search + Add */}
+              {/* Search and import */}
               <View style={styles.searchBarRow}>
                 <View style={styles.searchInputWrap}>
                   <Search size={15} color={colors.muted} />
@@ -928,41 +958,33 @@ export function ContactsModal({
                     style={styles.searchInput}
                   />
                   {query ? (
-                    <Pressable onPress={() => setQuery("")}>
+                    <Pressable
+                      accessibilityLabel="Clear search"
+                      onPress={() => setQuery("")}
+                      style={styles.searchIconButton}
+                    >
                       <X size={14} color={colors.muted} />
                     </Pressable>
                   ) : null}
+                  {tab === "contacts" && Platform.OS !== "web" ? (
+                    <Pressable
+                      accessibilityLabel="Import contacts from phonebook"
+                      onPress={() => void handleOpenPhonebookImport()}
+                      style={styles.searchIconButton}
+                    >
+                      <BookUser size={17} color={colors.textSecondary} />
+                    </Pressable>
+                  ) : null}
                 </View>
-
-                {tab === "contacts" && Platform.OS !== "web" ? (
-                  <Pressable
-                    onPress={() => void handleOpenPhonebookImport()}
-                    style={styles.phonebookBtn}
-                  >
-                    <BookUser size={15} color={colors.sky} />
-                  </Pressable>
-                ) : null}
-
-                <Pressable
-                  onPress={() =>
-                    tab === "contacts"
-                      ? openNewContactForm()
-                      : openNewMemoryForm("ledger")
-                  }
-                  style={styles.addMainBtn}
-                >
-                  <UserPlus size={15} color={colors.ctaText} />
-                  <Text style={styles.addMainBtnText}>New</Text>
-                </Pressable>
               </View>
 
-              {/* Segmented Pill Tabs */}
+              {/* Segmented tabs */}
               <View style={styles.tabsSegment}>
                 {(
                   [
-                    { id: "contacts", label: `Contacts (${contacts.length})` },
+                    { id: "contacts", label: `Contacts ${contacts.length}` },
                     { id: "ledger", label: "Hisaab" },
-                    { id: "memories", label: `Notes (${memories.length})` },
+                    { id: "memories", label: `Notes ${memories.length}` },
                   ] as const
                 ).map((t) => (
                   <Pressable
@@ -985,17 +1007,20 @@ export function ContactsModal({
 
             <ScrollView
               style={styles.flex}
-              contentContainerStyle={[styles.listScroll, ...responsiveContainerStyle]}
+              contentContainerStyle={[
+                styles.listScroll,
+                ...responsiveContainerStyle,
+              ]}
             >
               {tab === "contacts" ? (
                 filteredContacts.length === 0 ? (
-                  <View style={styles.emptyCard}>
-                    <Text style={styles.emptyTitle}>No contacts yet</Text>
-                    <Text style={styles.emptyText}>
-                      Tap &quot;New&quot; above, or simply tell Friday in chat:{"\n"}
-                      &quot;Rahul ka number 9876543210 save kar lo&quot;
-                    </Text>
-                  </View>
+                  <EmptyState
+                    icon={<Users size={27} color={colors.accent} />}
+                    message="Abhi koi contact nahi. Apna pehla contact jodo."
+                    hint="Friday se bolo: “Rahul ka number save kar lo.”"
+                    actionLabel="Naya contact"
+                    onAction={openNewForTab}
+                  />
                 ) : (
                   filteredContacts.map((c) => {
                     const pal = getAvatarPalette(c.name);
@@ -1008,7 +1033,7 @@ export function ContactsModal({
                         onPress={() => setSelectedContact(c)}
                         style={({ pressed }) => [
                           styles.contactCard,
-                          pressed && { backgroundColor: colors.surfaceElevated },
+                          pressed && styles.contactCardPressed,
                         ]}
                       >
                         <View
@@ -1024,33 +1049,68 @@ export function ContactsModal({
                           </Text>
                         </View>
                         <View style={styles.contactCardBody}>
-                          <View style={styles.contactCardNameRow}>
-                            <Text style={styles.contactCardName}>{c.name}</Text>
-                            {c.relationship ? (
-                              <Text style={styles.relPill}>
-                                {c.relationship}
-                              </Text>
-                            ) : null}
-                          </View>
-                          <Text style={styles.contactCardSub} numberOfLines={1}>
-                            {c.phone || "No phone"}
-                            {c.birthday ? ` · 🎂 ${c.birthday}` : ""}
-                            {cMems.length > 0 ? ` · ${cMems.length} saved` : ""}
+                          <Text style={styles.contactCardName} numberOfLines={1}>
+                            {c.name}
                           </Text>
+                          <Text style={styles.contactCardSub} numberOfLines={1} ellipsizeMode="tail">
+                            {c.phone || "No phone"}
+                          </Text>
+                          <ContactBalances memories={cMems} />
                         </View>
-                        <ChevronRight size={16} color={colors.subtle} />
+                        <View style={styles.contactQuickActions}>
+                          <Pressable
+                            accessibilityLabel={`Call ${c.name}`}
+                            accessibilityRole="button"
+                            hitSlop={2}
+                            onPress={() => confirmCallContact(c)}
+                            style={({ pressed }) => [
+                              styles.quickActionButton,
+                              styles.callBtnTint,
+                              pressed && styles.quickActionPressed,
+                            ]}
+                          >
+                            <PhoneCall size={16} color={colors.sage} />
+                          </Pressable>
+                          <Pressable
+                            accessibilityLabel={`WhatsApp ${c.name}`}
+                            accessibilityRole="button"
+                            hitSlop={2}
+                            onPress={() => void openWhatsAppContact(c)}
+                            style={({ pressed }) => [
+                              styles.quickActionButton,
+                              styles.waBtnTint,
+                              pressed && styles.quickActionPressed,
+                            ]}
+                          >
+                            <MessageCircle size={16} color="#25D366" />
+                          </Pressable>
+                        </View>
                       </Pressable>
                     );
                   })
                 )
               ) : filteredMemories.length === 0 ? (
-                <View style={styles.emptyCard}>
-                  <Text style={styles.emptyTitle}>Nothing saved here yet</Text>
-                  <Text style={styles.emptyText}>
-                    Tell Friday things like &quot;Sharma ji ko 500 dene hain&quot; or
-                    &quot;Mummy ka birthday 14 May ko hai&quot; and they show up here.
-                  </Text>
-                </View>
+                <EmptyState
+                  icon={
+                    tab === "ledger" ? (
+                      <IndianRupee size={27} color={colors.accent} />
+                    ) : (
+                      <StickyNote size={27} color={colors.accent} />
+                    )
+                  }
+                  message={
+                    tab === "ledger"
+                      ? "Abhi koi hisaab nahi. Pehla add karo."
+                      : "Abhi koi note nahi. Kuch yaad rakhna hai?"
+                  }
+                  hint={
+                    tab === "ledger"
+                      ? "Udhaar aur bills yahan ek jagah milenge."
+                      : "Friday ko batao—woh yaad rakh lega."
+                  }
+                  actionLabel={tab === "ledger" ? "Hisaab jodo" : "Note jodo"}
+                  onAction={openNewForTab}
+                />
               ) : (
                 filteredMemories.map((m) => (
                   <MemoryItemCard
@@ -1061,11 +1121,102 @@ export function ContactsModal({
                   />
                 ))
               )}
+              {tab === "contacts" && filteredContacts.length > 0 &&
+              filteredContacts.length <= 3 ? (
+                <View style={styles.tipCard}>
+                  <View style={styles.tipIcon}>
+                    <MessageCircle size={16} color={colors.accent} />
+                  </View>
+                  <Text style={styles.tipText}>
+                    Tip: Friday se bolo “Rahul ko 500 udhaar diya” aur hisaab apne aap save ho jayega.
+                  </Text>
+                </View>
+              ) : null}
             </ScrollView>
+            <Pressable
+              accessibilityLabel={tab === "contacts" ? "Add new contact" : "Add new item"}
+              onPress={openNewForTab}
+              style={({ pressed }) => [
+                styles.fab,
+                pressed && styles.fabPressed,
+              ]}
+            >
+              <Plus size={24} color={colors.ctaText} />
+            </Pressable>
           </View>
         )}
-      </SafeAreaView>
+        </SafeAreaView>
+      </View>
     </Modal>
+  );
+}
+
+function EmptyState({
+  icon,
+  message,
+  hint,
+  actionLabel,
+  onAction,
+}: {
+  icon: React.ReactNode;
+  message: string;
+  hint: string;
+  actionLabel: string;
+  onAction: () => void;
+}) {
+  return (
+    <View style={styles.emptyState}>
+      <View style={styles.emptyIconCircle}>{icon}</View>
+      <Text style={styles.emptyStateMessage}>{message}</Text>
+      <Text style={styles.emptyStateHint}>{hint}</Text>
+      <Pressable
+        accessibilityRole="button"
+        onPress={onAction}
+        style={({ pressed }) => [
+          styles.emptyStateButton,
+          pressed && styles.fabPressed,
+        ]}
+      >
+        <Plus size={17} color={colors.ctaText} />
+        <Text style={styles.emptyStateButtonText}>{actionLabel}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function ContactBalances({ memories }: { memories: MemoryRecord[] }) {
+  const payable = memories
+    .filter(
+      (memory) =>
+        memory.status === "pending" &&
+        memory.direction === "payable" &&
+        (memory.category === "ledger" || memory.category === "bill")
+    )
+    .reduce((sum, memory) => sum + (memory.amount || 0), 0);
+  const receivable = memories
+    .filter(
+      (memory) =>
+        memory.status === "pending" &&
+        memory.direction === "receivable" &&
+        (memory.category === "ledger" || memory.category === "bill")
+    )
+    .reduce((sum, memory) => sum + (memory.amount || 0), 0);
+
+  if (!payable && !receivable) return null;
+
+  return (
+    <View style={styles.balanceChips}>
+      {payable > 0 ? (
+        <Text style={[styles.balanceChip, styles.balancePay, styles.tabularAmount]}>
+          ₹{payable.toLocaleString("en-IN")} dena hai
+        </Text>
+      ) : null}
+      {receivable > 0 ? (
+        <Text style={[styles.balanceChip, styles.balanceCollect, styles.tabularAmount]}>
+          ₹{receivable.toLocaleString("en-IN")} lena hai
+        </Text>
+      ) : null}
+    </View>
   );
 }
 
@@ -1179,9 +1330,33 @@ function MemoryItemCard({
 }
 
 const styles = StyleSheet.create({
+  modalOverlay: {
+    flex: 1,
+    justifyContent: "flex-end",
+    backgroundColor: colors.overlay,
+  },
   safeArea: {
     flex: 1,
     backgroundColor: colors.bg,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: "hidden",
+    shadowColor: "#000000",
+    shadowOpacity: 0.24,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: -6 },
+    elevation: 18,
+  },
+  dragHandleWrap: {
+    height: 24,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  dragHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "rgba(255,255,255,0.22)",
   },
   flex: {
     flex: 1,
@@ -1189,10 +1364,14 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 13,
+    paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: colors.lineSubtle,
-    gap: 12,
+    gap: 8,
+  },
+  headerSpacer: {
+    width: 44,
+    height: 44,
   },
   headerIconBadge: {
     width: 38,
@@ -1208,77 +1387,85 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   headerTitle: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: "700",
     color: colors.text,
   },
   headerSub: {
-    fontSize: 11.5,
+    fontSize: 12,
     color: colors.muted,
     marginTop: 1,
   },
   iconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 11,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.line,
     alignItems: "center",
     justifyContent: "center",
   },
   summaryRow: {
     flexDirection: "row",
-    gap: 8,
-    paddingTop: 12,
+    gap: 12,
+    paddingTop: 16,
   },
   summaryBox: {
     flex: 1,
-    borderRadius: 14,
+    minHeight: 82,
+    borderRadius: 16,
     borderWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 11,
-    gap: 4,
-  },
-  summarySky: {
-    backgroundColor: colors.skySoft,
-    borderColor: colors.skyBorder,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    gap: 8,
   },
   summaryDanger: {
     backgroundColor: colors.dangerBg,
-    borderColor: colors.dangerBorder,
+    borderColor: "rgba(248, 113, 113, 0.16)",
   },
   summaryEmerald: {
     backgroundColor: colors.sageSoft,
-    borderColor: colors.sageBorder,
+    borderColor: "rgba(45, 212, 160, 0.16)",
+  },
+  summaryPressed: {
+    opacity: 0.78,
+    transform: [{ scale: 0.985 }],
   },
   summaryTopRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
+    gap: 8,
   },
   summaryLabel: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "700",
   },
   summaryValue: {
-    fontSize: 17,
+    fontSize: 21,
     fontWeight: "800",
     color: colors.text,
+    letterSpacing: -0.3,
+  },
+  tabularAmount: {
+    fontVariant: ["tabular-nums"],
+  },
+  peopleHint: {
+    alignSelf: "flex-start",
+    marginTop: 8,
+    fontSize: 12,
+    color: colors.muted,
   },
   searchBarRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingTop: 12,
+    paddingTop: 16,
   },
   searchInputWrap: {
     flex: 1,
-    height: 42,
+    height: 48,
     borderRadius: 12,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.lineStrong,
+    borderColor: colors.line,
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 12,
@@ -1287,101 +1474,222 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     color: colors.text,
-    fontSize: 13.5,
+    fontSize: 14,
+    paddingVertical: 0,
   },
-  addMainBtn: {
-    height: 42,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    backgroundColor: colors.ctaBg,
-    flexDirection: "row",
+  searchIconButton: {
+    width: 44,
+    height: 44,
     alignItems: "center",
-    gap: 6,
-  },
-  addMainBtnText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: colors.ctaText,
+    justifyContent: "center",
   },
   tabsSegment: {
     flexDirection: "row",
-    backgroundColor: colors.surface,
-    borderRadius: 12,
+    backgroundColor: colors.sidebar,
+    borderRadius: 16,
     padding: 4,
-    marginVertical: 12,
+    marginTop: 16,
+    marginBottom: 8,
     borderWidth: 1,
-    borderColor: colors.line,
+    borderColor: colors.lineSubtle,
   },
   tabBtn: {
     flex: 1,
-    paddingVertical: 8,
-    borderRadius: 9,
+    minHeight: 44,
+    paddingHorizontal: 4,
+    borderRadius: 12,
     alignItems: "center",
+    justifyContent: "center",
   },
   tabBtnActive: {
     backgroundColor: colors.surfaceElevated,
   },
   tabBtnText: {
-    fontSize: 12,
+    fontSize: 11.5,
     color: colors.muted,
     fontWeight: "600",
+    textAlign: "center",
   },
   tabBtnTextActive: {
-    color: colors.text,
+    color: "#FFFFFF",
     fontWeight: "700",
   },
   listScroll: {
-    paddingBottom: 28,
-    gap: 8,
+    flexGrow: 1,
+    paddingTop: 4,
+    paddingBottom: 88,
+    gap: 12,
   },
   contactCard: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
-    padding: 13,
-    borderRadius: 14,
+    gap: 8,
+    padding: 12,
+    borderRadius: 16,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.line,
+    borderColor: colors.lineSubtle,
+  },
+  contactCardPressed: {
+    transform: [{ scale: 0.98 }],
+    backgroundColor: colors.surfaceElevated,
   },
   avatarSmall: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
-    borderWidth: 1,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: "center",
     justifyContent: "center",
   },
   avatarSmallText: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: "800",
   },
   contactCardBody: {
     flex: 1,
-  },
-  contactCardNameRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
+    minWidth: 0,
   },
   contactCardName: {
     fontSize: 15,
     fontWeight: "700",
     color: colors.text,
   },
-  relPill: {
-    fontSize: 10.5,
-    fontWeight: "600",
-    color: colors.sky,
-    backgroundColor: colors.skySoft,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
   contactCardSub: {
     fontSize: 12.5,
     color: colors.muted,
-    marginTop: 2,
+    marginTop: 4,
+  },
+  contactQuickActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  quickActionButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  quickActionPressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.94 }],
+  },
+  balanceChips: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 4,
+    marginTop: 6,
+  },
+  balanceChip: {
+    overflow: "hidden",
+    maxWidth: "100%",
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  balancePay: {
+    color: colors.danger,
+    backgroundColor: colors.dangerBg,
+  },
+  balanceCollect: {
+    color: colors.sage,
+    backgroundColor: colors.sageSoft,
+  },
+  tipCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginTop: "auto",
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.lineSubtle,
+  },
+  tipIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: colors.accentSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tipText: {
+    flex: 1,
+    color: colors.textSecondary,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  fab: {
+    position: "absolute",
+    right: 16,
+    bottom: 16,
+    width: 56,
+    height: 56,
+    borderRadius: 20,
+    backgroundColor: colors.ctaBg,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: colors.ctaBg,
+    shadowOpacity: 0.28,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 8,
+  },
+  fabPressed: {
+    opacity: 0.82,
+    transform: [{ scale: 0.96 }],
+  },
+  emptyState: {
+    flex: 1,
+    minHeight: 300,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 24,
+  },
+  emptyIconCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: colors.accentSoft,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 16,
+  },
+  emptyStateMessage: {
+    maxWidth: 300,
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  emptyStateHint: {
+    maxWidth: 280,
+    marginTop: 8,
+    color: colors.muted,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: "center",
+  },
+  emptyStateButton: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginTop: 24,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: colors.ctaBg,
+  },
+  emptyStateButtonText: {
+    color: colors.ctaText,
+    fontSize: 13,
+    fontWeight: "700",
   },
   emptyCard: {
     padding: 20,
@@ -1623,6 +1931,7 @@ const styles = StyleSheet.create({
   amountText: {
     fontSize: 13,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   memLabel: {
     fontSize: 14.5,

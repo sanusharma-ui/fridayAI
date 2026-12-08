@@ -103,6 +103,8 @@ export function SidebarDrawer({
       visible={visible}
       transparent
       animationType="fade"
+      statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={onClose}
     >
       <View style={styles.backdropWrap}>

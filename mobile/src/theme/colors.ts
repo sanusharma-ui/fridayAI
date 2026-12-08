@@ -64,6 +64,8 @@ const AVATAR_PALETTES = [
   { bg: "rgba(245, 176, 65, 0.18)", border: "rgba(245, 176, 65, 0.38)", text: "#F7C065" },
   { bg: "rgba(244, 114, 182, 0.18)", border: "rgba(244, 114, 182, 0.38)", text: "#F68BC2" },
   { bg: "rgba(56, 189, 248, 0.18)", border: "rgba(56, 189, 248, 0.38)", text: "#67CEF9" },
+  { bg: "rgba(167, 139, 250, 0.18)", border: "rgba(167, 139, 250, 0.38)", text: "#B8A2FF" },
+  { bg: "rgba(251, 146, 60, 0.18)", border: "rgba(251, 146, 60, 0.38)", text: "#FFAA68" },
 ] as const;
 
 export function getAvatarPalette(name: string) {
