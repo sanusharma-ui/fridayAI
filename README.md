@@ -1,86 +1,131 @@
-# Friday — Colab-powered Personal AI Assistant
+# Friday Assistant
 
-Responsive, dark-mode Next.js chatbot frontend designed to work with the **existing** Google Colab + FastAPI + Ngrok setup. The included Colab notebook runs a vision-language model for chat, images, and PDFs.
+A full-stack, **BYOK (Bring Your Own Key)** personal AI assistant and on-device phone controller built with **React Native (Expo)** and a **Node.js + Express + Groq** backend.
 
-## Requirements
+Friday goes beyond plain text chat: it runs a multi-round tool-calling loop with **23 built-in tools** to manage your local SQLite Vault & hisaab, search your phonebook, prepare calls/messages/UPI payments via safe confirmation cards, set alarms/timers/reminders, launch apps, navigate with Maps, analyze screenshots, and search the live web.
 
-- Node.js 20.9+ (Node.js 22/24 recommended)
-- A running Google Colab notebook with an Ngrok tunnel
-- The updated `colab/friday_backend.ipynb` running on a GPU-enabled Colab runtime
-- Your FastAPI `GET /health` route for the status indicator
-- The X-API-Key value from your Colab cell
+---
 
-## Run on Windows
+## Key Features
 
-Open a terminal in the extracted `friday-assistant` folder:
+### 1. On-Device Phone Control & 23 AI Tools
+- **Contacts, SQLite Vault & Hisaab (7 tools):**
+  - Search both Friday's local SQLite Vault and your native device phonebook with paginated results.
+  - Save/update contacts, relationships, birthdays, UPI IDs, bills, notes, and *hisaab/udhaar* (payable/receivable) records.
+  - Save new contacts directly into the system phonebook (via confirmation card).
+- **Confirmation-Gated Actions (5 tools):**
+  - Displays tap-to-confirm action cards in chat before opening native apps for **Phone Calls**, **WhatsApp Messages**, **SMS Drafts**, **Email Drafts**, and **UPI Payments** (GPay, PhonePe, Paytm, BHIM).
+- **Alarms, Timers, Reminders & Calendar (5 tools):**
+  - Schedule one-time or daily repeating local notifications.
+  - List or cancel scheduled reminders.
+  - Set native Android Clock alarms and countdown timers.
+  - Read upcoming phone calendar events and prepare new calendar events.
+- **Navigation, App Launcher, System & Vision (5 tools):**
+  - Open Google Maps / Apple Maps turn-by-turn navigation or place search (`driving`, `two-wheeler`, `walking`, `transit`).
+  - Launch 30+ popular apps directly (WhatsApp, YouTube, Spotify, Blinkit, Zomato, Swiggy, Zepto, Uber, Ola, Rapido, IRCTC, Amazon, Flipkart, GPay, PhonePe, Paytm, etc.).
+  - Read battery status, get/set/restore screen brightness, and open specific Android Settings panels (Wi-Fi, Bluetooth, Location, Display, Sound, Airplane, Mobile Data, Battery Saver, Storage, Apps, Security).
+  - Read and copy to the phone clipboard.
+  - Fetch the latest gallery photo or screenshot automatically for AI vision analysis.
+- **Live Web Search (1 tool):**
+  - Uses Tavily API (if configured in Settings) with automatic **DuckDuckGo + Wikipedia** free fallback.
 
+### 2. Smart Performance & Token Efficiency
+- **Token Budget Engine:** Choose between `balanced` and `custom` modes (`maxInputTokens`, `maxOutputTokens`, `maxHistoryTurns`, `toolPageSize`) to stay within Groq rate limits.
+- **Smart Tool Routing & Dual System Prompts:** Attaches only relevant tool schemas per query and uses a lightweight prompt for normal chat.
+- **Paginated Tool Outputs:** Large contact/memory/calendar lists are returned in compact pages (`hasMore`, `nextOffset`).
+
+### 3. BYOK Security & OTA Auto-Updates
+- **Encrypted On-Device Keys:** Groq and optional Tavily API keys are stored locally using `expo-secure-store` (never hardcoded in the app).
+- **OTA Updates (`expo-updates`):** Checks for JS/UI updates on launch and displays an in-app restart banner (plus a manual **Check for Updates** card in Settings).
+- **Pre-configured Cloud Backend:** Connects out of the box to `https://fridayai-urgq.onrender.com` (and auto-detects LAN backend in `__DEV__` mode).
+
+---
+
+## Tech Stack
+
+| Layer | Technologies |
+| --- | --- |
+| **Mobile App (`mobile/`)** | Expo SDK 58, React Native 0.88, React 19, TypeScript, `expo-sqlite`, `expo-secure-store`, `expo-updates`, `expo-notifications`, `expo-calendar`, `expo-contacts`, `expo-media-library`, `expo-intent-launcher`, `expo-brightness`, `expo-battery`, `expo-clipboard` |
+| **Backend (`backend/`)** | Node.js, Express, TypeScript, Groq API, Tavily + DuckDuckGo + Wikipedia search, `unpdf` |
+| **Legacy Web UI (`app/`)** | Next.js dark-mode web frontend (earlier Colab + Ngrok setup) |
+
+---
+
+## Getting Started (Android APK)
+
+1. Download **`Friday-Assistant-v1.0.0.apk`** from the [Releases](../../releases) page and install it on your Android device.
+2. Open **Friday Assistant** and tap **Settings**.
+3. Enter your **Groq API Key** (free at [console.groq.com](https://console.groq.com)) and tap **Verify & Save**.
+4. *(Optional)* Add a **Tavily API Key** for enhanced web search, or leave it blank to use the built-in DuckDuckGo + Wikipedia fallback.
+
+---
+
+## Local Development
+
+### 1. Backend (`backend/`)
 ```powershell
+cd backend
 npm install
-Copy-Item .env.example .env.local
-```
-
-Edit `.env.local`:
-
-```env
-NGROK_BASE_URL=https://YOUR-ADDRESS.ngrok-free.app
-COLAB_API_KEY=YOUR_COLAB_API_KEY
-```
-
-**Use just the Ngrok base URL, not `/chat` at the end.** The key is the server-side `API_KEY` printed in your earlier Colab code, not the Ngrok authtoken.
-
-```powershell
+Copy-Item .env.example .env
 npm run dev
 ```
+The server runs on `http://localhost:4000` by default.
 
-Visit **http://localhost:3000**.
+**Available Endpoints:**
+- `GET /api/health` — Server status and fallback key check
+- `GET /api/models` — Available Groq text & vision models
+- `POST /api/verify-key` — Validate a Groq API key
+- `POST /api/verify-tavily-key` — Validate a Tavily API key
+- `POST /api/web-search` — Web search endpoint
+- `POST /api/chat` — Standard chat completion
+- `POST /api/chat/stream` — SSE streaming chat & tool-calling endpoint
 
-## Features
-
-- Responsive desktop/mobile dark UI; collapsible mobile sidebar
-- Multiple conversations, rename, delete, local search
-- File and media uploads: attach PDFs and images directly from the message box via paperclip button, drag & drop, or clipboard paste (`Ctrl+V`)
-- High-fidelity image previews and full-screen lightbox modal with download
-- Image understanding using the Colab vision model; PDF text extraction and relevant page excerpts, with limited visual analysis of scanned PDFs
-- Conversation context: up to the latest 12 messages, plus the most recently attached files for follow-up questions
-- Chat history saved with browser `localStorage`
-- Markdown + code blocks with copy buttons
-- Loading feedback, retry option and connection status (`GET /health`)
-- Browser sends requests to `/api/chat` on Next.js **only**
-- Next.js server forwards requests to `${NGROK_BASE_URL}/chat`, adding `X-API-Key` privately
-- Language follows the model behavior and the persona configured in the notebook
-
-## Important limitations
-
-- Run the updated notebook and reconnect after this upgrade; an older backend cannot provide these features. The notebook downloads `Qwen/Qwen2-VL-2B-Instruct` and requires a compatible GPU, sufficient VRAM, and the listed Python dependencies.
-- Only the latest 12 prior messages are sent; each is limited to 3,000 characters. The most recent attachments are resent for follow-up questions, if still available in browser storage. Reattach files if storage has discarded them.
-- PDFs are limited to 200 pages. For text PDFs, up to eight keyword-selected page excerpts are included, with a per-page and total text limit; this is not comprehensive document retrieval. Scanned PDFs send at most their first three pages as images. Extraction and model interpretation can be imperfect; verify important details.
-- Up to four attachments and 25 MB per request are supported; each file is limited to 20 MB and up to six total images or scanned pages can be processed. Large requests can be slow or exceed available GPU memory.
-- Colab runtimes and Ngrok URLs can expire or rotate. If the Ngrok URL changes, edit `.env.local` and restart `npm run dev`.
-- Conversations are stored in your **current browser/device only**, not in a cloud database. Clearing browser storage deletes them.
-- If the server is made publicly reachable, **add user authentication, rate limits and abuse protection** first. A server-only API key protects the upstream token from browser disclosure but does not prevent users of your public web app from invoking your proxy.
-- Ngrok is a tunnel, not a permanent model host. The model must be loaded and running in Colab.
-
-## Project layout
-
-```
-app/
-  api/chat/route.ts      Server-only proxy for conversation context and files
-  api/status/route.ts    Connection health check
-  globals.css           Responsive custom dark theme
-  layout.tsx            Page metadata
-  page.tsx              Chat UI + client-side state
-components/
-  markdown-message.tsx  Markdown renderer and code-copy UI
-  sidebar.tsx           Conversation navigation/search
-lib/
-  storage.ts            localStorage save/load helpers
-  types.ts              Shared types
-```
-
-## Test / production build
-
+### 2. Mobile App (`mobile/`)
 ```powershell
-npm run typecheck
-npm run build
-npm run start
+cd mobile
+npm install
+npm start
+```
+
+**Typecheck:**
+```powershell
+npm --prefix backend run typecheck
+npm --prefix mobile run typecheck
+```
+
+### 3. Building APK & Publishing OTA Updates
+```powershell
+cd mobile
+# Build Android APK (preview profile)
+eas build -p android --profile preview
+
+# Push JS/UI/tool updates over-the-air without rebuilding APK
+eas update --branch preview --message "Describe your update"
+```
+
+---
+
+## Repository Structure
+
+```text
+friday-assistant/
+├── backend/                  # Express + TypeScript API server (Groq, PDF, Web Search, Tool Schemas)
+│   └── src/
+│       ├── config.ts         # Prompts, default models, and curated model list
+│       ├── index.ts          # Express app setup and route registration
+│       ├── routes/           # /chat, /health, /models, /search
+│       └── services/         # groq.ts, pdf.ts, toolsSchema.ts, webSearch.ts
+├── mobile/                   # Expo React Native mobile app
+│   ├── App.tsx               # Main chat screen, agent tool loop, and OTA update banner
+│   ├── app.json              # Expo config, permissions, icons, splash, and EAS Updates
+│   ├── eas.json              # EAS Build profiles (development, preview, production)
+│   ├── assets/               # App icon, Android adaptive icon, and splash icon
+│   └── src/
+│       ├── components/       # Chat UI, Markdown/Code/Table renderers, ActionConfirmCard, Modals
+│       ├── services/         # api.ts, appUpdater.ts, contactsDb.ts, device*.ts, toolExecutor.ts
+│       └── theme/            # Dark theme colors and responsive helpers
+├── app/                      # Legacy Next.js web frontend
+├── components/               # Legacy web UI components
+├── lib/                      # Legacy web storage & helpers
+└── colab/                    # Earlier Colab backend notebook
 ```
