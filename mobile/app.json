@@ -3,11 +3,23 @@
     "name": "Friday Assistant",
     "slug": "friday-assistant-mobile",
     "version": "1.0.0",
+    "icon": "./assets/icon.png",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "enabled": true,
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0,
+      "url": "https://u.expo.dev/d673c551-200f-4e7f-80cc-271df00389f6"
+    },
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#141615",
+    "backgroundColor": "#111111",
     "splash": {
-      "backgroundColor": "#141615"
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#111111"
     },
     "ios": {
       "supportsTablet": true,
@@ -43,10 +55,17 @@
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.SCHEDULE_EXACT_ALARM",
         "com.android.alarm.permission.SET_ALARM",
-        "android.permission.READ_MEDIA_IMAGES"
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.RECORD_AUDIO"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#141615"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#111111"
       }
     },
     "plugins": [
@@ -78,6 +97,12 @@
           "photosPermission": "Allow Friday to attach photos for AI analysis."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "d673c551-200f-4e7f-80cc-271df00389f6"
+      }
+    },
+    "owner": "sanusharma_dev09"
   }
 }

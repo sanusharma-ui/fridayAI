@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   ClipboardPaste,
   Cpu,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -37,6 +38,11 @@ import {
   verifyGroqKeyWithBackend,
   verifyTavilyKeyWithBackend,
 } from "../services/api";
+import {
+  checkAndFetchOtaUpdate,
+  getAppVersionInfo,
+  reloadToApplyOtaUpdate,
+} from "../services/appUpdater";
 import {
   DEFAULT_TOKEN_BUDGET,
   maskApiKey,
@@ -132,6 +138,12 @@ export function SettingsModal({
       settings.tokenBudget?.toolPageSize || DEFAULT_TOKEN_BUDGET.toolPageSize
     )
   );
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState<{
+    type: "idle" | "success" | "downloaded" | "error";
+    message: string;
+  }>({ type: "idle", message: "" });
+  const appVersionInfo = getAppVersionInfo();
 
   useEffect(() => {
     if (visible) {
@@ -406,6 +418,20 @@ export function SettingsModal({
         type: "error",
         message: res.error || "Could not connect to backend server.",
       });
+    }
+  }
+
+  async function handleCheckUpdates() {
+    setCheckingUpdate(true);
+    setUpdateMsg({ type: "idle", message: "" });
+    const res = await checkAndFetchOtaUpdate();
+    setCheckingUpdate(false);
+    if (res.status === "downloaded") {
+      setUpdateMsg({ type: "downloaded", message: res.message });
+    } else if (res.status === "up_to_date") {
+      setUpdateMsg({ type: "success", message: res.message });
+    } else {
+      setUpdateMsg({ type: "error", message: res.message });
     }
   }
 
@@ -1131,6 +1157,79 @@ export function SettingsModal({
                   ]}
                 >
                   {backendTestMsg.message}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+
+          {/* APP UPDATES (OTA) */}
+          <View style={styles.card}>
+            <View style={styles.cardHeaderRow}>
+              <View style={styles.iconBadgeSky}>
+                <Download size={18} color={colors.sage} />
+              </View>
+              <View style={styles.cardHeaderText}>
+                <Text style={styles.cardTitle}>App Updates (OTA)</Text>
+                <Text style={styles.cardSubtitle}>
+                  v{appVersionInfo.appVersion} · Channel: {appVersionInfo.channel}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.backendBtnRow}>
+              <Pressable
+                onPress={handleCheckUpdates}
+                disabled={checkingUpdate}
+                style={({ pressed }) => [
+                  styles.secondaryBtn,
+                  pressed && styles.pressed,
+                ]}
+              >
+                {checkingUpdate ? (
+                  <ActivityIndicator size="small" color={colors.text} />
+                ) : (
+                  <RefreshCw size={15} color={colors.sage} />
+                )}
+                <Text style={styles.secondaryBtnText}>
+                  {checkingUpdate ? "Checking…" : "Check for Updates"}
+                </Text>
+              </Pressable>
+
+              {updateMsg.type === "downloaded" && (
+                <Pressable
+                  onPress={() => void reloadToApplyOtaUpdate()}
+                  style={({ pressed }) => [
+                    styles.secondarySmallBtn,
+                    { borderColor: colors.sageBorder, backgroundColor: colors.sageSoft },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={[styles.secondarySmallBtnText, { color: colors.sage }]}>
+                    Restart & Apply
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+
+            {updateMsg.message ? (
+              <View
+                style={[
+                  styles.feedbackBox,
+                  (updateMsg.type === "success" || updateMsg.type === "downloaded") &&
+                    styles.feedbackSuccess,
+                  updateMsg.type === "error" && styles.feedbackError,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.feedbackText,
+                    (updateMsg.type === "success" || updateMsg.type === "downloaded") && {
+                      color: colors.sage,
+                    },
+                    updateMsg.type === "error" && { color: colors.danger },
+                  ]}
+                >
+                  {updateMsg.message}
                 </Text>
               </View>
             ) : null}

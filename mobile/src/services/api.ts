@@ -1,6 +1,5 @@
 import Constants from "expo-constants";
 import { fetch as expoFetch } from "expo/fetch";
-import { Platform } from "react-native";
 import type {
   AgentLoopMessage,
   Attachment,
@@ -10,24 +9,24 @@ import type {
   ToolCallPayload,
 } from "../types";
 
-export function getAutoDetectedBackendUrl(): string {
-  const hostUri =
-    Constants.expoConfig?.hostUri ||
-    (Constants as unknown as { manifest2?: { extra?: { expoClient?: { hostUri?: string } } } })
-      .manifest2?.extra?.expoClient?.hostUri;
+export const DEFAULT_PRODUCTION_BACKEND_URL = "https://fridayai-urgq.onrender.com";
 
-  if (hostUri) {
-    const host = hostUri.split(":")[0];
-    if (host && host !== "localhost" && host !== "127.0.0.1") {
-      return `http://${host}:4000`;
+export function getAutoDetectedBackendUrl(): string {
+  if (__DEV__) {
+    const hostUri =
+      Constants.expoConfig?.hostUri ||
+      (Constants as unknown as { manifest2?: { extra?: { expoClient?: { hostUri?: string } } } })
+        .manifest2?.extra?.expoClient?.hostUri;
+
+    if (hostUri) {
+      const host = hostUri.split(":")[0];
+      if (host && host !== "localhost" && host !== "127.0.0.1") {
+        return `http://${host}:4000`;
+      }
     }
   }
 
-  if (Platform.OS === "android") {
-    return "http://10.0.2.2:4000";
-  }
-
-  return "http://localhost:4000";
+  return DEFAULT_PRODUCTION_BACKEND_URL;
 }
 
 export function resolveBackendBaseUrl(customUrl?: string): string {

@@ -16,6 +16,7 @@ import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
+  Download,
   FileText,
   Image as ImageIcon,
   KeyRound,
@@ -35,6 +36,10 @@ import { SidebarDrawer } from "./src/components/SidebarDrawer";
 import { TopBar } from "./src/components/TopBar";
 import { WelcomeView } from "./src/components/WelcomeView";
 import { checkBackendHealth, streamChatMessage } from "./src/services/api";
+import {
+  checkAndFetchOtaUpdate,
+  reloadToApplyOtaUpdate,
+} from "./src/services/appUpdater";
 import { pickImagesFromLibrary, pickPdfDocuments } from "./src/services/attachments";
 import {
   loadSavedChatState,
@@ -137,6 +142,7 @@ function FridayWorkspace() {
   const sendingRef = useRef(false);
   const streamAbortRef = useRef<AbortController | null>(null);
   const userScrolledUpRef = useRef(false);
+  const [otaUpdateReady, setOtaUpdateReady] = useState(false);
 
   const activeConversation =
     conversations.find((c) => c.id === activeId) || null;
@@ -200,6 +206,15 @@ function FridayWorkspace() {
       setHasServerKey(Boolean(res.hasServerFallbackKey));
     }
   }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    void checkAndFetchOtaUpdate().then((res) => {
+      if (res.status === "downloaded") {
+        setOtaUpdateReady(true);
+      }
+    });
+  }, [hydrated]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -969,6 +984,37 @@ function FridayWorkspace() {
               : null,
           ]}
         >
+          {otaUpdateReady ? (
+            <View style={styles.otaBanner}>
+              <View style={styles.errorTextRow}>
+                <Download size={15} color={colors.sage} />
+                <Text style={styles.otaText}>
+                  Update ready! Restart Friday to apply.
+                </Text>
+              </View>
+              <View style={styles.errorActions}>
+                <Pressable
+                  onPress={() => void reloadToApplyOtaUpdate()}
+                  style={[
+                    styles.errorActionBtn,
+                    { borderColor: colors.sageBorder, backgroundColor: colors.sageSoft },
+                  ]}
+                >
+                  <RefreshCw size={12} color={colors.sage} />
+                  <Text style={[styles.errorActionLabel, { color: colors.sage }]}>
+                    Restart
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setOtaUpdateReady(false)}
+                  hitSlop={8}
+                >
+                  <X size={16} color={colors.muted} />
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
           {error ? (
             <View style={styles.errorBanner}>
               <View style={styles.errorTextRow}>
@@ -1334,6 +1380,25 @@ const styles = StyleSheet.create({
   pickingText: {
     fontSize: 12,
     color: colors.muted,
+  },
+  otaBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.sageBorder,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 8,
+  },
+  otaText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.text,
+    flex: 1,
   },
   inputRow: {
     flexDirection: "row",
