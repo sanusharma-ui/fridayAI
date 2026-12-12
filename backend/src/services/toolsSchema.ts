@@ -528,10 +528,10 @@ export const FRIDAY_TOOLS: GroqToolDefinition[] = [
 ];
 
 const CONTACTS_REGEX =
-  /\b(contact|contacts|phonebook|number|num|no\.|saved|save|याद|yaad|note|hisaab|hisab|udhaar|udhar|lena|dena|dene|lene|paise|paisa|rupay|rupaye|rs\b|₹|bill|rent|emi|due|settle|paid|chukta|birthday|bday|anniversary|janamdin|mummy|mom|maa|papa|dad|bhai|bhaiya|didi|sister|wife|husband|uncle|aunty|ji\b)/i;
+  /\b(contact|contacts|phonebook|number|num|no\.|saved|save|याद|yaad|note|hisaab|hisab|udhaar|udhar|lena|dena|dene|lene|paise|paisa|rupay|rupaye|rs\b|₹|bill|receipt|invoice|khata|split|rent|emi|due|settle|paid|chukta|birthday|bday|anniversary|janamdin|visiting\s+card|business\s+card|mummy|mom|maa|papa|dad|bhai|bhaiya|didi|sister|wife|husband|uncle|aunty|ji\b)/i;
 
 const COMM_PAY_REGEX =
-  /\b(call|dial|ring|phone\s+laga|baat\s+kar|sms|text\s+kar|msg|message|whatsapp|wa\b|upi|gpay|phonepe|paytm|bhim|pay\s+kar|bhej|send|mail|email|gmail)/i;
+  /\b(call|dial|ring|phone\s+laga|baat\s+kar|sms|text\s+kar|msg|message|whatsapp|wa\b|upi|qr|gpay|phonepe|paytm|bhim|pay\s+kar|pay\b|bhej|send|mail|email|gmail)/i;
 
 const SCHEDULE_REGEX =
   /\b(alarm|timer|stopwatch|countdown|remind|reminder|yaad\s+dila|notification|alert|calendar|schedule|meeting|appointment|event|free\s+time|aaj\s+ka\s+plan|kal\s+ka\s+plan|subah\s+\d|shaam\s+\d|raat\s+\d|\d+\s*(min|minute|ghante|hour|sec|second)\s*(baad|ka|ke))/i;
@@ -692,4 +692,25 @@ export function selectRelevantTools(params: {
   }
 
   return Array.from(selected.values());
+}
+
+const VISION_ACTION_HINT_REGEX =
+  /\b(save|add|log|record|note|yaad|hisaab|hisab|udhaar|udhar|bill|receipt|invoice|split|contact|phonebook|number|call|dial|whatsapp|sms|text|msg|message|email|mail|upi|qr|pay|gpay|phonepe|paytm|bhim|remind|reminder|alarm|timer|calendar|event|schedule|navigate|maps|direction|search|web|copy|clipboard)\b/i;
+
+/**
+ * Returns true when an image/screenshot prompt also implies taking a device, vault,
+ * or web action so the backend can run Vision extraction -> Tool-capable model chaining.
+ */
+export function shouldChainVisionToTools(params: {
+  userMessage: string;
+  history: ConversationTurn[];
+  agentMessages?: AgentLoopMessage[];
+  webSearchEnabled?: boolean;
+}): boolean {
+  const { userMessage } = params;
+  if (VISION_ACTION_HINT_REGEX.test(userMessage)) {
+    return true;
+  }
+  const relevant = selectRelevantTools(params);
+  return relevant.some((t) => t.function.name !== "fetch_latest_gallery_image");
 }

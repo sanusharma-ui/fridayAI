@@ -25,6 +25,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.friday.assistant",
       "infoPlist": {
+        "NSCameraUsageDescription": "Allow Friday to take photos of bills, cards, and notes for AI analysis.",
         "NSPhotoLibraryUsageDescription": "Allow Friday to attach images from your photo library for visual analysis.",
         "NSContactsUsageDescription": "Allow Friday to search and save contacts in your phonebook.",
         "NSCalendarsUsageDescription": "Allow Friday to read and schedule events in your phone calendar.",
@@ -48,6 +49,7 @@
     "android": {
       "package": "com.friday.assistant",
       "permissions": [
+        "android.permission.CAMERA",
         "android.permission.READ_CONTACTS",
         "android.permission.WRITE_CONTACTS",
         "android.permission.READ_CALENDAR",
@@ -94,7 +96,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow Friday to attach photos for AI analysis."
+          "photosPermission": "Allow Friday to attach photos for AI analysis.",
+          "cameraPermission": "Allow Friday to take photos of bills, cards, and notes for AI analysis."
         }
       ]
     ],

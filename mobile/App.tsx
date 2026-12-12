@@ -15,6 +15,7 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import {
   ArrowDown,
   ArrowUp,
+  Camera,
   ChevronDown,
   Download,
   FileText,
@@ -40,7 +41,11 @@ import {
   checkAndFetchOtaUpdate,
   reloadToApplyOtaUpdate,
 } from "./src/services/appUpdater";
-import { pickImagesFromLibrary, pickPdfDocuments } from "./src/services/attachments";
+import {
+  pickImagesFromLibrary,
+  pickPdfDocuments,
+  takePhotoWithCamera,
+} from "./src/services/attachments";
 import {
   loadSavedChatState,
   saveActiveConversationId,
@@ -303,6 +308,22 @@ function FridayWorkspace() {
         }),
       }))
     );
+  }
+
+  async function handleTakePhoto() {
+    setShowAttachMenu(false);
+    setPickingFiles(true);
+    setError(null);
+    try {
+      const captured = await takePhotoWithCamera();
+      if (captured.length > 0) {
+        setAttachments((prev) => [...prev, ...captured].slice(0, 4));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not capture photo.");
+    } finally {
+      setPickingFiles(false);
+    }
   }
 
   async function handlePickImages() {
@@ -595,6 +616,11 @@ function FridayWorkspace() {
                 meta.extractedTexts &&
                 Object.keys(meta.extractedTexts).length > 0
               ) {
+                contextAttachments = contextAttachments.map((a) => ({
+                  ...a,
+                  extractedText:
+                    meta.extractedTexts?.[a.id] || a.extractedText,
+                }));
                 setConversations((prev) =>
                   prev.map((c) => {
                     if (c.id !== targetId) return c;
@@ -1065,6 +1091,10 @@ function FridayWorkspace() {
 
           {showAttachMenu && (
             <View style={styles.attachRowPills}>
+              <Pressable onPress={handleTakePhoto} style={styles.attachPill}>
+                <Camera size={16} color={colors.accent} />
+                <Text style={styles.attachPillText}>Camera</Text>
+              </Pressable>
               <Pressable onPress={handlePickImages} style={styles.attachPill}>
                 <ImageIcon size={16} color={colors.sage} />
                 <Text style={styles.attachPillText}>Photo</Text>

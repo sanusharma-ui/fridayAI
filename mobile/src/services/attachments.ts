@@ -14,23 +14,10 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export async function pickImagesFromLibrary(): Promise<Attachment[]> {
-  const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (!permission.granted) {
-    throw new Error("Gallery permission is required to attach images.");
-  }
-
-  const result = await ImagePicker.launchImageLibraryAsync({
-    mediaTypes: ["images"],
-    allowsMultipleSelection: true,
-    selectionLimit: 3,
-    quality: 0.8,
-    base64: true,
-  });
-
-  if (result.canceled || !result.assets?.length) return [];
-
-  return result.assets
+function mapImageAssetsToAttachments(
+  assets: ImagePicker.ImagePickerAsset[]
+): Attachment[] {
+  return assets
     .filter((asset) => Boolean(asset.base64 || asset.uri))
     .map((asset, idx) => {
       const mimeType = asset.mimeType || "image/jpeg";
@@ -53,6 +40,40 @@ export async function pickImagesFromLibrary(): Promise<Attachment[]> {
         uri: asset.uri,
       };
     });
+}
+
+export async function pickImagesFromLibrary(): Promise<Attachment[]> {
+  const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+  if (!permission.granted) {
+    throw new Error("Gallery permission is required to attach images.");
+  }
+
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ["images"],
+    allowsMultipleSelection: true,
+    selectionLimit: 3,
+    quality: 0.8,
+    base64: true,
+  });
+
+  if (result.canceled || !result.assets?.length) return [];
+  return mapImageAssetsToAttachments(result.assets);
+}
+
+export async function takePhotoWithCamera(): Promise<Attachment[]> {
+  const permission = await ImagePicker.requestCameraPermissionsAsync();
+  if (!permission.granted) {
+    throw new Error("Camera permission is required to take a photo.");
+  }
+
+  const result = await ImagePicker.launchCameraAsync({
+    mediaTypes: ["images"],
+    quality: 0.8,
+    base64: true,
+  });
+
+  if (result.canceled || !result.assets?.length) return [];
+  return mapImageAssetsToAttachments(result.assets);
 }
 
 export async function pickPdfDocuments(): Promise<Attachment[]> {

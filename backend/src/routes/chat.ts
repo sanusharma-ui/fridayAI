@@ -7,7 +7,10 @@ import {
   streamGroqReply,
 } from "../services/groq.js";
 import { analyzePdfBuffer } from "../services/pdf.js";
-import { SERVER_SIDE_TOOL_NAMES } from "../services/toolsSchema.js";
+import {
+  SERVER_SIDE_TOOL_NAMES,
+  shouldChainVisionToTools,
+} from "../services/toolsSchema.js";
 import {
   executeWebSearch,
   formatWebSearchBadgeLabel,
@@ -316,14 +319,17 @@ async function runServerWebSearchBatch(params: {
 
 async function processIncomingAttachments(
   rawAttachments: IncomingAttachment[],
-  message: string
+  message: string,
+  reuseCachedImageAnalysis = false
 ): Promise<{
   imageDataUrls: string[];
+  imageAttachmentIds: string[];
   contextSections: string[];
   notices: string[];
   extractedTexts: Record<string, string>;
 }> {
   const imageDataUrls: string[] = [];
+  const imageAttachmentIds: string[] = [];
   const contextSections: string[] = [];
   const notices: string[] = [];
   const extractedTexts: Record<string, string> = {};
@@ -332,6 +338,17 @@ async function processIncomingAttachments(
     const name = typeof att?.name === "string" ? att.name : "attachment";
     const type = typeof att?.type === "string" ? att.type.toLowerCase() : "";
     const dataUrl = (att?.dataUrl || att?.data_url || "").trim();
+
+    if (
+      reuseCachedImageAnalysis &&
+      type.startsWith("image/") &&
+      att?.extractedText?.trim()
+    ) {
+      contextSections.push(
+        `Image ${name} (Vision Analysis):\n${att.extractedText.slice(0, LIMITS.maxPdfTotalChars)}`
+      );
+      continue;
+    }
 
     if (!dataUrl && att?.extractedText) {
       contextSections.push(
@@ -360,9 +377,14 @@ async function processIncomingAttachments(
     }
 
     if (mimeType.startsWith("image/") || type.startsWith("image/")) {
-      if (imageDataUrls.length < LIMITS.maxGroqVisionImages) {
+      if (reuseCachedImageAnalysis && att?.extractedText?.trim()) {
+        contextSections.push(
+          `Image ${name} (Vision Analysis):\n${att.extractedText.slice(0, LIMITS.maxPdfTotalChars)}`
+        );
+      } else if (imageDataUrls.length < LIMITS.maxGroqVisionImages) {
         const normalizedMime = mimeType === "image/jpg" ? "image/jpeg" : mimeType;
         imageDataUrls.push(`data:${normalizedMime};base64,${base64Payload}`);
+        if (att.id) imageAttachmentIds.push(att.id);
         contextSections.push(`Image attached: ${name}`);
       } else {
         notices.push(
@@ -384,19 +406,86 @@ async function processIncomingAttachments(
     }
   }
 
-  return { imageDataUrls, contextSections, notices, extractedTexts };
+  return {
+    imageDataUrls,
+    imageAttachmentIds,
+    contextSections,
+    notices,
+    extractedTexts,
+  };
+}
+
+const VISION_EXTRACT_SYSTEM_HINT =
+  "VISION EXTRACTION PASS: Extract all visible text, numbers, names, phone numbers, email addresses, UPI IDs (@), amounts/totals, dates/times, locations, merchant/bill titles, and key visual details from the image(s) accurately in concise structured bullets so tools can act on them next.";
+
+async function runVisionExtractionPass(params: {
+  input: ValidatedInput;
+  files: Awaited<ReturnType<typeof processIncomingAttachments>>;
+}): Promise<{ notices: string[]; extractedTexts: Record<string, string> }> {
+  const { input, files } = params;
+  const visionExtract = await generateGroqReply({
+    apiKey: input.apiKey,
+    userMessage:
+      input.message ||
+      "Extract all details, numbers, names, amounts, dates, and UPI IDs from the attached image(s).",
+    history: [],
+    imageDataUrls: files.imageDataUrls,
+    contextSections: [...files.contextSections, VISION_EXTRACT_SYSTEM_HINT],
+    enableTools: false,
+    webSearchEnabled: false,
+    requestedModel: input.requestedVisionModel || input.requestedModel,
+    requestedVisionModel: input.requestedVisionModel,
+    tokenBudget: input.tokenBudget,
+    clientTime: input.clientTime,
+  });
+
+  const summary = visionExtract.response.trim();
+  const newExtracted: Record<string, string> = {};
+  if (summary) {
+    files.contextSections.push(`[Vision Analysis of Attached Image(s)]:\n${summary}`);
+    for (const attId of files.imageAttachmentIds) {
+      files.extractedTexts[attId] = summary;
+      newExtracted[attId] = summary;
+    }
+  }
+  // Clear raw images so the tool-enabled text model runs next
+  files.imageDataUrls = [];
+
+  return {
+    notices: visionExtract.notices,
+    extractedTexts: newExtracted,
+  };
 }
 
 // Non-streaming JSON endpoint
 chatRouter.post("/chat", async (req, res) => {
   try {
     const input = validateChatInput(req);
-    const files = await processIncomingAttachments(input.rawAttachments, input.message);
+    const hasActiveToolLoop = input.agentMessages.length > 0;
+    const files = await processIncomingAttachments(
+      input.rawAttachments,
+      input.message,
+      hasActiveToolLoop
+    );
 
     const workingAgentMessages: AgentLoopMessage[] = [...input.agentMessages];
     const seenQueries = new Set<string>();
     const allNotices: string[] = [...files.notices];
     const collectedBadges: ServerToolBadge[] = [];
+
+    if (
+      files.imageDataUrls.length > 0 &&
+      input.enableTools &&
+      shouldChainVisionToTools({
+        userMessage: input.message,
+        history: input.history,
+        agentMessages: workingAgentMessages,
+        webSearchEnabled: input.webSearchEnabled,
+      })
+    ) {
+      const visionPass = await runVisionExtractionPass({ input, files });
+      allNotices.push(...visionPass.notices);
+    }
 
     let finalResponse = "";
     let finalReasoning: string | undefined;
@@ -556,7 +645,11 @@ chatRouter.post("/chat/stream", async (req, res) => {
       sendEvent({ type: "status", stage: "processing_attachments" });
     }
 
-    const files = await processIncomingAttachments(input.rawAttachments, input.message);
+    const files = await processIncomingAttachments(
+      input.rawAttachments,
+      input.message,
+      !isFirstAgentStep
+    );
 
     if (isFirstAgentStep) {
       sendEvent({
@@ -569,6 +662,34 @@ chatRouter.post("/chat/stream", async (req, res) => {
     const workingAgentMessages: AgentLoopMessage[] = [...input.agentMessages];
     const seenQueries = new Set<string>();
     const emittedNotices = new Set<string>(files.notices);
+
+    if (
+      files.imageDataUrls.length > 0 &&
+      input.enableTools &&
+      shouldChainVisionToTools({
+        userMessage: input.message,
+        history: input.history,
+        agentMessages: workingAgentMessages,
+        webSearchEnabled: input.webSearchEnabled,
+      })
+    ) {
+      sendEvent({ type: "tool_status", label: "Analyzing image for actions…" });
+      const visionPass = await runVisionExtractionPass({ input, files });
+      for (const notice of visionPass.notices) {
+        if (!emittedNotices.has(notice)) {
+          emittedNotices.add(notice);
+          sendEvent({ type: "notice", notice });
+        }
+      }
+      if (Object.keys(visionPass.extractedTexts).length > 0) {
+        sendEvent({
+          type: "meta",
+          notices: [],
+          extractedTexts: visionPass.extractedTexts,
+        });
+      }
+      sendEvent({ type: "tool_status", label: "" });
+    }
 
     for (let round = 0; round <= MAX_SERVER_WEB_SEARCH_ROUNDS; round++) {
       if (abortController.signal.aborted) break;
