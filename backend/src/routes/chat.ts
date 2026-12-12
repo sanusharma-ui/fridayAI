@@ -19,6 +19,7 @@ import {
 import type {
   AgentLoopMessage,
   ChatRequestBody,
+  ClientTimeContext,
   ConversationTurn,
   IncomingAttachment,
   ServerToolBadge,
@@ -53,6 +54,7 @@ interface ValidatedInput {
   requestedModel?: string;
   requestedVisionModel?: string;
   tokenBudget?: TokenBudgetConfig;
+  clientTime?: ClientTimeContext;
 }
 
 function sanitizeAgentMessages(
@@ -102,6 +104,27 @@ function sanitizeAgentMessages(
   }
 
   return cleaned;
+}
+
+function sanitizeClientTime(raw: unknown): ClientTimeContext | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const iso =
+    typeof obj.iso === "string" && !Number.isNaN(Date.parse(obj.iso))
+      ? obj.iso.trim()
+      : undefined;
+  const timeZone =
+    typeof obj.timeZone === "string" && obj.timeZone.trim().length <= 80
+      ? obj.timeZone.trim()
+      : undefined;
+  const utcOffsetMinutes =
+    typeof obj.utcOffsetMinutes === "number" &&
+    Number.isFinite(obj.utcOffsetMinutes)
+      ? Math.max(-720, Math.min(840, Math.round(obj.utcOffsetMinutes)))
+      : undefined;
+
+  if (!iso && !timeZone && utcOffsetMinutes === undefined) return undefined;
+  return { iso, timeZone, utcOffsetMinutes };
 }
 
 function sanitizeTokenBudget(raw: unknown): TokenBudgetConfig | undefined {
@@ -200,6 +223,7 @@ function validateChatInput(req: Request): ValidatedInput {
     requestedModel: body.model,
     requestedVisionModel: body.visionModel,
     tokenBudget,
+    clientTime: sanitizeClientTime(body.clientTime),
   };
 }
 
@@ -396,6 +420,7 @@ chatRouter.post("/chat", async (req, res) => {
         requestedModel: input.requestedModel,
         requestedVisionModel: input.requestedVisionModel,
         tokenBudget: input.tokenBudget,
+        clientTime: input.clientTime,
       });
 
       allNotices.push(...reply.notices);
@@ -565,6 +590,7 @@ chatRouter.post("/chat/stream", async (req, res) => {
           requestedModel: input.requestedModel,
           requestedVisionModel: input.requestedVisionModel,
           tokenBudget: input.tokenBudget,
+          clientTime: input.clientTime,
         },
         {
           onNotice: (notice) => {

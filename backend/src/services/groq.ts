@@ -11,6 +11,7 @@ import {
 } from "../config.js";
 import type {
   AgentLoopMessage,
+  ClientTimeContext,
   ConversationTurn,
   GroqModelOption,
   TokenBudgetConfig,
@@ -273,6 +274,68 @@ function resolveEffectiveMaxCompletionTokens(params: {
   return BALANCED_TOKEN_DEFAULTS.maxOutputTokensQuick;
 }
 
+function formatOffsetString(offsetMinutes: number): string {
+  const sign = offsetMinutes >= 0 ? "+" : "-";
+  const abs = Math.abs(offsetMinutes);
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+  const mm = String(abs % 60).padStart(2, "0");
+  return `${sign}${hh}:${mm}`;
+}
+
+function formatLiveClockLine(clientTime?: ClientTimeContext): string {
+  const parsedMs = clientTime?.iso ? Date.parse(clientTime.iso) : Number.NaN;
+  const now = Number.isFinite(parsedMs) ? new Date(parsedMs) : new Date();
+  const offsetMin =
+    typeof clientTime?.utcOffsetMinutes === "number"
+      ? clientTime.utcOffsetMinutes
+      : -now.getTimezoneOffset();
+  const tzIsoOffset = formatOffsetString(offsetMin);
+  const requestedTz = clientTime?.timeZone?.trim();
+
+  let formatted = "";
+  let resolvedTzLabel = "";
+
+  if (requestedTz) {
+    try {
+      formatted = now.toLocaleString("en-IN", {
+        weekday: "short",
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+        timeZone: requestedTz,
+      });
+      resolvedTzLabel = `${requestedTz}, ${tzIsoOffset}`;
+    } catch {
+      formatted = "";
+    }
+  }
+
+  if (!formatted) {
+    // Shift UTC timestamp by client offset and render in UTC so wall-clock time matches the device
+    const shifted = new Date(now.getTime() + offsetMin * 60_000);
+    formatted = shifted.toLocaleString("en-IN", {
+      weekday: "short",
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+      timeZone: "UTC",
+    });
+    resolvedTzLabel = tzIsoOffset;
+  }
+
+  // Provide an exact local ISO-8601 prefix so calendar/reminder ISO arguments stay in local timezone
+  const localShifted = new Date(now.getTime() + offsetMin * 60_000);
+  const localIsoPrefix = `${localShifted.toISOString().slice(0, 19)}${tzIsoOffset}`;
+
+  return `\nCurrent Local Time: ${formatted} (${resolvedTzLabel}) | Local ISO: ${localIsoPrefix}.`;
+}
+
 function buildMessagesPayload(params: {
   userMessage: string;
   history: ConversationTurn[];
@@ -284,6 +347,7 @@ function buildMessagesPayload(params: {
   requestedModel?: string;
   requestedVisionModel?: string;
   tokenBudget?: TokenBudgetConfig;
+  clientTime?: ClientTimeContext;
 }): {
   chosenModel: string;
   hasImages: boolean;
@@ -303,6 +367,7 @@ function buildMessagesPayload(params: {
     requestedModel,
     requestedVisionModel,
     tokenBudget,
+    clientTime,
   } = params;
 
   const hasImages = imageDataUrls.length > 0;
@@ -354,20 +419,7 @@ function buildMessagesPayload(params: {
     (rawContextBlock ? `${rawContextBlock}\n\n` : "") +
     (userMessage || "Please analyze the attached file(s).");
 
-  const now = new Date();
-  const tzOffsetMin = -now.getTimezoneOffset();
-  const tzSign = tzOffsetMin >= 0 ? "+" : "-";
-  const tzAbs = Math.abs(tzOffsetMin);
-  const tzIsoOffset = `${tzSign}${String(Math.floor(tzAbs / 60)).padStart(2, "0")}:${String(tzAbs % 60).padStart(2, "0")}`;
-  const liveClockLine = `\nCurrent Local Time: ${now.toLocaleString("en-IN", {
-    weekday: "short",
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  })} (${tzIsoOffset}).`;
+  const liveClockLine = formatLiveClockLine(clientTime);
 
   const systemContent =
     activeTools.length > 0
@@ -526,6 +578,7 @@ export interface GenerateGroqReplyParams {
   requestedModel?: string;
   requestedVisionModel?: string;
   tokenBudget?: TokenBudgetConfig;
+  clientTime?: ClientTimeContext;
 }
 
 export interface GenerateGroqReplyResult {

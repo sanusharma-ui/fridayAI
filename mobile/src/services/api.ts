@@ -263,6 +263,21 @@ export interface SendChatResult {
   extractedTexts?: Record<string, string>;
 }
 
+function getClientTimeContext() {
+  const now = new Date();
+  let timeZone: string | undefined;
+  try {
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    timeZone = undefined;
+  }
+  return {
+    iso: now.toISOString(),
+    timeZone,
+    utcOffsetMinutes: -now.getTimezoneOffset(),
+  };
+}
+
 export async function sendChatMessage(params: SendChatParams): Promise<SendChatResult> {
   const baseUrl = resolveBackendBaseUrl(params.backendUrl);
   const headers: Record<string, string> = {
@@ -299,6 +314,7 @@ export async function sendChatMessage(params: SendChatParams): Promise<SendChatR
           model: params.model,
           visionModel: params.visionModel,
           tokenBudget: params.tokenBudget,
+          clientTime: getClientTimeContext(),
         }),
       },
       95_000
@@ -396,6 +412,7 @@ export async function streamChatMessage(
     model: params.model,
     visionModel: params.visionModel,
     tokenBudget: params.tokenBudget,
+    clientTime: getClientTimeContext(),
   });
 
   let res: Awaited<ReturnType<typeof expoFetch>>;

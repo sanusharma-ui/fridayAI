@@ -58,6 +58,12 @@ export interface ServerToolBadge {
   url?: string;
 }
 
+export interface ClientTimeContext {
+  iso?: string;
+  timeZone?: string;
+  utcOffsetMinutes?: number;
+}
+
 export interface ChatRequestBody {
   message?: string;
   history?: ConversationTurn[];
@@ -68,6 +74,7 @@ export interface ChatRequestBody {
   model?: string;
   visionModel?: string;
   tokenBudget?: TokenBudgetConfig;
+  clientTime?: ClientTimeContext;
 }
 
 export interface GroqModelOption {
