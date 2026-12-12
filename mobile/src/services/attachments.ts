@@ -4,6 +4,31 @@ import * as ImagePicker from "expo-image-picker";
 import { Platform } from "react-native";
 import type { Attachment } from "../types";
 
+export async function resolveAttachmentDataUrlForUpload(
+  att: Attachment
+): Promise<string> {
+  if (att.dataUrl && att.dataUrl.trim()) {
+    return att.dataUrl;
+  }
+  // PDFs with cached extractedText don't need raw base64 re-uploaded
+  if (att.type === "application/pdf" && att.extractedText?.trim()) {
+    return "";
+  }
+  if (Platform.OS !== "web" && att.uri) {
+    try {
+      const file = new File(att.uri);
+      if (file.exists) {
+        const base64 = await file.base64();
+        const mime = att.type || "image/jpeg";
+        return `data:${mime};base64,${base64}`;
+      }
+    } catch {
+      // Ignore file read fallback failure
+    }
+  }
+  return "";
+}
+
 function makeId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
 }

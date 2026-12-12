@@ -1,5 +1,6 @@
 import Constants from "expo-constants";
 import { fetch as expoFetch } from "expo/fetch";
+import { resolveAttachmentDataUrlForUpload } from "./attachments";
 import type {
   AgentLoopMessage,
   Attachment,
@@ -290,6 +291,17 @@ export async function sendChatMessage(params: SendChatParams): Promise<SendChatR
     headers["X-Tavily-Api-Key"] = params.tavilyApiKey.trim();
   }
 
+  const serializedAttachments = await Promise.all(
+    params.attachments.map(async (att) => ({
+      id: att.id,
+      name: att.name,
+      type: att.type,
+      size: att.size,
+      dataUrl: await resolveAttachmentDataUrlForUpload(att),
+      extractedText: att.extractedText,
+    }))
+  );
+
   let res: Response;
   try {
     res = await fetchWithTimeout(
@@ -300,14 +312,7 @@ export async function sendChatMessage(params: SendChatParams): Promise<SendChatR
         body: JSON.stringify({
           message: params.message,
           history: params.history,
-          attachments: params.attachments.map((att) => ({
-            id: att.id,
-            name: att.name,
-            type: att.type,
-            size: att.size,
-            dataUrl: att.dataUrl,
-            extractedText: att.extractedText,
-          })),
+          attachments: serializedAttachments,
           agentMessages: params.agentMessages,
           enableTools: params.enableTools,
           webSearchEnabled: params.webSearchEnabled !== false,
@@ -395,17 +400,21 @@ export async function streamChatMessage(
     headers["X-Tavily-Api-Key"] = params.tavilyApiKey.trim();
   }
 
-  const bodyPayload = JSON.stringify({
-    message: params.message,
-    history: params.history,
-    attachments: params.attachments.map((att) => ({
+  const serializedAttachments = await Promise.all(
+    params.attachments.map(async (att) => ({
       id: att.id,
       name: att.name,
       type: att.type,
       size: att.size,
-      dataUrl: att.dataUrl,
+      dataUrl: await resolveAttachmentDataUrlForUpload(att),
       extractedText: att.extractedText,
-    })),
+    }))
+  );
+
+  const bodyPayload = JSON.stringify({
+    message: params.message,
+    history: params.history,
+    attachments: serializedAttachments,
     agentMessages: params.agentMessages,
     enableTools: params.enableTools,
     webSearchEnabled: params.webSearchEnabled !== false,
