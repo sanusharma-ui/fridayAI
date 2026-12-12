@@ -7,11 +7,15 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
+import * as Clipboard from "expo-clipboard";
+import * as DocumentPicker from "expo-document-picker";
+import { Directory, File } from "expo-file-system";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   ArrowDownLeft,
@@ -20,6 +24,8 @@ import {
   BookUser,
   Cake,
   Check,
+  Copy,
+  Download,
   IndianRupee,
   MessageCircle,
   MessageSquareText,
@@ -27,19 +33,25 @@ import {
   PhoneCall,
   Plus,
   Search,
+  Share2,
   StickyNote,
   Trash2,
+  Upload,
   Users,
   X,
 } from "lucide-react-native";
 import {
   deleteContactById,
+  exportVaultBackup,
   getAllContacts,
   getAllMemories,
+  importVaultBackup,
   modifyMemoryRecord,
+  parseVaultBackupJson,
   saveMemoryRecord,
   updateContactDirect,
   upsertContact,
+  type VaultBackupPayload,
 } from "../services/contactsDb";
 import {
   formatWhatsAppPhone,
@@ -106,6 +118,18 @@ export function ContactsModal({
   const [phonebookQuery, setPhonebookQuery] = useState("");
   const [loadingPhonebook, setLoadingPhonebook] = useState(false);
 
+  // Vault Backup & Restore Subview
+  const [showBackupView, setShowBackupView] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [pendingRestore, setPendingRestore] = useState<{
+    fileName: string;
+    payload: VaultBackupPayload;
+  } | null>(null);
+  const [backupStatus, setBackupStatus] = useState<{
+    type: "idle" | "success" | "error";
+    message: string;
+  }>({ type: "idle", message: "" });
+
   const reloadData = useCallback(async () => {
     const [cList, mList] = await Promise.all([
       getAllContacts(),
@@ -125,6 +149,9 @@ export function ContactsModal({
       setShowContactForm(false);
       setShowMemoryForm(false);
       setShowPhonebookImport(false);
+      setShowBackupView(false);
+      setPendingRestore(null);
+      setBackupStatus({ type: "idle", message: "" });
       setSelectedContact(null);
     }
   }, [visible, reloadData]);
@@ -345,6 +372,180 @@ export function ContactsModal({
     onDataChanged?.();
   }
 
+  function makeBackupFilename(): string {
+    const day = new Date().toISOString().slice(0, 10);
+    return `friday-vault-backup-${day}.json`;
+  }
+
+  async function handleExportVaultToFile() {
+    setBackupBusy(true);
+    setBackupStatus({ type: "idle", message: "" });
+    try {
+      const payload = await exportVaultBackup();
+      const jsonText = JSON.stringify(payload, null, 2);
+      const fileName = makeBackupFilename();
+
+      if (Platform.OS === "web") {
+        const doc = (globalThis as unknown as {
+          document?: {
+            createElement: (tag: string) => {
+              href: string;
+              download: string;
+              click: () => void;
+            };
+          };
+        }).document;
+        if (doc && typeof Blob !== "undefined" && typeof URL !== "undefined") {
+          const blob = new Blob([jsonText], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const link = doc.createElement("a");
+          link.href = url;
+          link.download = fileName;
+          link.click();
+          URL.revokeObjectURL(url);
+        }
+        setBackupStatus({
+          type: "success",
+          message: `Exported ${payload.contacts.length} contacts & ${payload.memories.length} memories (${fileName}).`,
+        });
+        return;
+      }
+
+      const pickedDir = await Directory.pickDirectoryAsync();
+      if (!pickedDir) return;
+      const outFile = pickedDir.createFile(fileName, "application/json");
+      await outFile.write(jsonText);
+      setBackupStatus({
+        type: "success",
+        message: `Saved ${fileName} (${payload.contacts.length} contacts, ${payload.memories.length} hisaab/notes).`,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (/cancel/i.test(msg)) {
+        return;
+      }
+      setBackupStatus({
+        type: "error",
+        message: msg || "Could not export backup file.",
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleShareVaultBackup(copyOnly = false) {
+    setBackupBusy(true);
+    setBackupStatus({ type: "idle", message: "" });
+    try {
+      const payload = await exportVaultBackup();
+      const jsonText = JSON.stringify(payload, null, 2);
+      if (copyOnly) {
+        await Clipboard.setStringAsync(jsonText);
+        setBackupStatus({
+          type: "success",
+          message: `Copied vault JSON (${payload.contacts.length} contacts, ${payload.memories.length} items) to clipboard.`,
+        });
+      } else {
+        await Share.share({
+          title: makeBackupFilename(),
+          message: jsonText,
+        });
+      }
+    } catch (err) {
+      setBackupStatus({
+        type: "error",
+        message:
+          err instanceof Error ? err.message : "Could not share vault backup.",
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handlePickBackupFile() {
+    setBackupBusy(true);
+    setBackupStatus({ type: "idle", message: "" });
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ["application/json", "text/plain", "*/*"],
+        multiple: false,
+        copyToCacheDirectory: true,
+      });
+
+      if (result.canceled || !result.assets?.length) return;
+      const asset = result.assets[0];
+      let rawText = "";
+      if (Platform.OS === "web") {
+        const res = await fetch(asset.uri);
+        rawText = await res.text();
+      } else {
+        rawText = await new File(asset.uri).text();
+      }
+
+      const payload = parseVaultBackupJson(rawText);
+      setPendingRestore({
+        fileName: asset.name || "backup.json",
+        payload,
+      });
+    } catch (err) {
+      setPendingRestore(null);
+      setBackupStatus({
+        type: "error",
+        message:
+          err instanceof Error ? err.message : "Could not read backup file.",
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function executeVaultRestore(mode: "merge" | "replace") {
+    if (!pendingRestore) return;
+    setBackupBusy(true);
+    setBackupStatus({ type: "idle", message: "" });
+    try {
+      const res = await importVaultBackup(pendingRestore.payload, mode);
+      await reloadData();
+      onDataChanged?.();
+      setPendingRestore(null);
+      setBackupStatus({
+        type: "success",
+        message:
+          mode === "replace"
+            ? `Vault replaced: restored ${res.contactsImported} contacts & ${res.memoriesImported} memories.`
+            : `Backup merged: imported ${res.contactsImported} contacts & ${res.memoriesImported} memories.`,
+      });
+    } catch (err) {
+      setBackupStatus({
+        type: "error",
+        message:
+          err instanceof Error ? err.message : "Failed to restore backup.",
+      });
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  function confirmReplaceRestore() {
+    if (!pendingRestore) return;
+    if (Platform.OS === "web") {
+      void executeVaultRestore("replace");
+      return;
+    }
+    Alert.alert(
+      "Replace Entire Vault?",
+      `This will erase existing contacts & hisaab and restore ${pendingRestore.payload.contacts.length} contacts and ${pendingRestore.payload.memories.length} memories from "${pendingRestore.fileName}".`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Replace All",
+          style: "destructive",
+          onPress: () => void executeVaultRestore("replace"),
+        },
+      ]
+    );
+  }
+
   const qLower = query.trim().toLowerCase();
   const filteredContacts = contacts.filter((c) => {
     if (!qLower) return true;
@@ -406,11 +607,16 @@ export function ContactsModal({
             {selectedContact ||
             showContactForm ||
             showMemoryForm ||
-            showPhonebookImport ? (
+            showPhonebookImport ||
+            showBackupView ? (
               <Pressable
                 accessibilityLabel="Go back"
                 onPress={() => {
-                  if (showPhonebookImport) setShowPhonebookImport(false);
+                  if (showBackupView) {
+                    setShowBackupView(false);
+                    setPendingRestore(null);
+                    setBackupStatus({ type: "idle", message: "" });
+                  } else if (showPhonebookImport) setShowPhonebookImport(false);
                   else if (showMemoryForm) setShowMemoryForm(false);
                   else if (showContactForm) setShowContactForm(false);
                   else setSelectedContact(null);
@@ -420,12 +626,24 @@ export function ContactsModal({
                 <ArrowLeft size={20} color={colors.text} />
               </Pressable>
             ) : (
-              <View style={styles.headerSpacer} />
+              <Pressable
+                accessibilityLabel="Backup & Restore Vault"
+                onPress={() => {
+                  setBackupStatus({ type: "idle", message: "" });
+                  setPendingRestore(null);
+                  setShowBackupView(true);
+                }}
+                style={styles.iconBtn}
+              >
+                <Download size={18} color={colors.sky} />
+              </Pressable>
             )}
 
             <View style={styles.headerCenter}>
               <Text style={styles.headerTitle} numberOfLines={1}>
-                {showPhonebookImport
+                {showBackupView
+                  ? "Vault Backup & Restore"
+                  : showPhonebookImport
                   ? "Import from Phonebook"
                   : showContactForm
                   ? editingContact
@@ -775,6 +993,152 @@ export function ContactsModal({
                 />
               ))
             )}
+          </ScrollView>
+        ) : showBackupView ? (
+          /* SUBVIEW 3C: VAULT BACKUP & RESTORE */
+          <ScrollView
+            style={styles.flex}
+            contentContainerStyle={[styles.formScroll, ...responsiveContainerStyle]}
+          >
+            <View style={styles.backupCard}>
+              <Text style={styles.backupTitle}>Export Vault Backup</Text>
+              <Text style={styles.backupSub}>
+                Save all {contacts.length} contacts and {memories.length} hisaab/notes as a portable JSON file so you never lose data when switching phones.
+              </Text>
+
+              <Pressable
+                disabled={backupBusy}
+                onPress={() => void handleExportVaultToFile()}
+                style={({ pressed }) => [
+                  styles.primaryBtn,
+                  { marginTop: 8 },
+                  backupBusy && { opacity: 0.55 },
+                  pressed && { opacity: 0.85 },
+                ]}
+              >
+                {backupBusy ? (
+                  <ActivityIndicator size="small" color={colors.ctaText} />
+                ) : (
+                  <Download size={16} color={colors.ctaText} />
+                )}
+                <Text style={styles.primaryBtnText}>
+                  {Platform.OS === "web" ? "Download Backup JSON" : "Save Backup JSON File"}
+                </Text>
+              </Pressable>
+
+              <View style={styles.backupActionRow}>
+                <Pressable
+                  disabled={backupBusy}
+                  onPress={() => void handleShareVaultBackup(false)}
+                  style={({ pressed }) => [
+                    styles.backupSecondaryBtn,
+                    pressed && { opacity: 0.8 },
+                  ]}
+                >
+                  <Share2 size={14} color={colors.sky} />
+                  <Text style={styles.backupSecondaryText}>Share JSON</Text>
+                </Pressable>
+
+                <Pressable
+                  disabled={backupBusy}
+                  onPress={() => void handleShareVaultBackup(true)}
+                  style={({ pressed }) => [
+                    styles.backupSecondaryBtn,
+                    pressed && { opacity: 0.8 },
+                  ]}
+                >
+                  <Copy size={14} color={colors.textSecondary} />
+                  <Text style={styles.backupSecondaryText}>Copy JSON</Text>
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={styles.backupCard}>
+              <Text style={styles.backupTitle}>Restore from Backup</Text>
+              <Text style={styles.backupSub}>
+                Pick a previously exported Friday Vault `.json` file to merge into or replace your current vault.
+              </Text>
+
+              <Pressable
+                disabled={backupBusy}
+                onPress={() => void handlePickBackupFile()}
+                style={({ pressed }) => [
+                  styles.backupPickBtn,
+                  backupBusy && { opacity: 0.55 },
+                  pressed && { opacity: 0.85 },
+                ]}
+              >
+                <Upload size={16} color={colors.sky} />
+                <Text style={styles.backupPickBtnText}>Choose Backup .json File</Text>
+              </Pressable>
+
+              {pendingRestore ? (
+                <View style={styles.restorePreviewCard}>
+                  <Text style={styles.restorePreviewTitle} numberOfLines={1}>
+                    {pendingRestore.fileName}
+                  </Text>
+                  <Text style={styles.restorePreviewMeta}>
+                    {pendingRestore.payload.contacts.length} contacts ·{" "}
+                    {pendingRestore.payload.memories.length} hisaab/notes
+                  </Text>
+                  <Text style={styles.restorePreviewDate}>
+                    Exported:{" "}
+                    {new Date(pendingRestore.payload.exportedAt).toLocaleString()}
+                  </Text>
+
+                  <View style={styles.backupActionRow}>
+                    <Pressable
+                      disabled={backupBusy}
+                      onPress={() => void executeVaultRestore("merge")}
+                      style={({ pressed }) => [
+                        styles.restoreMergeBtn,
+                        pressed && { opacity: 0.85 },
+                      ]}
+                    >
+                      <Check size={14} color={colors.sage} />
+                      <Text style={styles.restoreMergeText}>Merge</Text>
+                    </Pressable>
+
+                    <Pressable
+                      disabled={backupBusy}
+                      onPress={confirmReplaceRestore}
+                      style={({ pressed }) => [
+                        styles.restoreReplaceBtn,
+                        pressed && { opacity: 0.85 },
+                      ]}
+                    >
+                      <Trash2 size={14} color={colors.danger} />
+                      <Text style={styles.restoreReplaceText}>Replace All</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ) : null}
+            </View>
+
+            {backupStatus.message ? (
+              <View
+                style={[
+                  styles.backupFeedback,
+                  backupStatus.type === "success"
+                    ? styles.backupFeedbackSuccess
+                    : styles.backupFeedbackError,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.backupFeedbackText,
+                    {
+                      color:
+                        backupStatus.type === "success"
+                          ? colors.sage
+                          : colors.danger,
+                    },
+                  ]}
+                >
+                  {backupStatus.message}
+                </Text>
+              </View>
+            ) : null}
           </ScrollView>
         ) : showPhonebookImport ? (
           /* SUBVIEW 3B: IMPORT FROM DEVICE PHONEBOOK */
@@ -2053,5 +2417,137 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: "700",
     color: colors.ctaText,
+  },
+  backupCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.lineStrong,
+    padding: 16,
+    gap: 10,
+  },
+  backupTitle: {
+    fontSize: 15.5,
+    fontWeight: "700",
+    color: colors.text,
+  },
+  backupSub: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: colors.muted,
+  },
+  backupActionRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 2,
+  },
+  backupSecondaryBtn: {
+    flex: 1,
+    height: 42,
+    borderRadius: 11,
+    backgroundColor: colors.surfaceElevated,
+    borderWidth: 1,
+    borderColor: colors.lineStrong,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  backupSecondaryText: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: colors.text,
+  },
+  backupPickBtn: {
+    marginTop: 4,
+    height: 46,
+    borderRadius: 12,
+    backgroundColor: colors.skySoft,
+    borderWidth: 1,
+    borderColor: colors.skyBorder,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  backupPickBtnText: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: colors.sky,
+  },
+  restorePreviewCard: {
+    marginTop: 4,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: colors.sidebar,
+    borderWidth: 1,
+    borderColor: colors.line,
+    gap: 6,
+  },
+  restorePreviewTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: colors.text,
+  },
+  restorePreviewMeta: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: colors.sage,
+  },
+  restorePreviewDate: {
+    fontSize: 11.5,
+    color: colors.muted,
+  },
+  restoreMergeBtn: {
+    flex: 1,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: colors.sageSoft,
+    borderWidth: 1,
+    borderColor: colors.sageBorder,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  restoreMergeText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: colors.sage,
+  },
+  restoreReplaceBtn: {
+    flex: 1,
+    height: 40,
+    borderRadius: 10,
+    backgroundColor: colors.dangerBg,
+    borderWidth: 1,
+    borderColor: colors.dangerBorder,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  restoreReplaceText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: colors.danger,
+  },
+  backupFeedback: {
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  backupFeedbackSuccess: {
+    backgroundColor: colors.sageSoft,
+    borderColor: colors.sageBorder,
+  },
+  backupFeedbackError: {
+    backgroundColor: colors.dangerBg,
+    borderColor: colors.dangerBorder,
+  },
+  backupFeedbackText: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: "600",
   },
 });

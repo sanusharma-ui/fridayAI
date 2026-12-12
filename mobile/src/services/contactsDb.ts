@@ -709,3 +709,388 @@ export async function getContactsDashboardSummary(): Promise<{
     pendingItemsCount,
   };
 }
+
+export interface VaultBackupPayload {
+  app: "friday-assistant";
+  version: 1;
+  exportedAt: string;
+  contacts: ContactRecord[];
+  memories: MemoryRecord[];
+}
+
+export async function exportVaultBackup(): Promise<VaultBackupPayload> {
+  const [contacts, memories] = await Promise.all([
+    getAllContacts(),
+    getAllMemories(true),
+  ]);
+  return {
+    app: "friday-assistant",
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    contacts,
+    memories,
+  };
+}
+
+const VALID_CATEGORIES = new Set<MemoryCategory>([
+  "ledger",
+  "bill",
+  "birthday",
+  "note",
+  "custom",
+]);
+const VALID_DIRECTIONS = new Set<MemoryDirection>([
+  "payable",
+  "receivable",
+  "none",
+]);
+const VALID_STATUSES = new Set<MemoryStatus>(["active", "pending", "settled"]);
+
+export function parseVaultBackupJson(rawJson: string): VaultBackupPayload {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error("Selected file is not valid JSON.");
+  }
+
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("Invalid backup file format.");
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  if (!Array.isArray(obj.contacts) || !Array.isArray(obj.memories)) {
+    throw new Error(
+      "Backup JSON must contain 'contacts' and 'memories' arrays."
+    );
+  }
+
+  const now = Date.now();
+  const contacts: ContactRecord[] = [];
+  for (const item of obj.contacts) {
+    if (!item || typeof item !== "object") continue;
+    const c = item as Record<string, unknown>;
+    const name = typeof c.name === "string" ? c.name.trim() : "";
+    if (!name) continue;
+    contacts.push({
+      id:
+        typeof c.id === "string" && c.id.trim()
+          ? c.id.trim()
+          : makeId("cnt"),
+      name,
+      phone: typeof c.phone === "string" ? c.phone.trim() : "",
+      relationship:
+        typeof c.relationship === "string" ? c.relationship.trim() : "",
+      birthday: typeof c.birthday === "string" ? c.birthday.trim() : "",
+      notes: typeof c.notes === "string" ? c.notes.trim() : "",
+      createdAt:
+        typeof c.createdAt === "number" && Number.isFinite(c.createdAt)
+          ? c.createdAt
+          : now,
+      updatedAt:
+        typeof c.updatedAt === "number" && Number.isFinite(c.updatedAt)
+          ? c.updatedAt
+          : now,
+    });
+  }
+
+  const memories: MemoryRecord[] = [];
+  for (const item of obj.memories) {
+    if (!item || typeof item !== "object") continue;
+    const m = item as Record<string, unknown>;
+    const label = typeof m.label === "string" ? m.label.trim() : "";
+    const detail = typeof m.detail === "string" ? m.detail.trim() : "";
+    if (!label && !detail) continue;
+
+    const category: MemoryCategory =
+      typeof m.category === "string" &&
+      VALID_CATEGORIES.has(m.category as MemoryCategory)
+        ? (m.category as MemoryCategory)
+        : "note";
+    const direction: MemoryDirection =
+      typeof m.direction === "string" &&
+      VALID_DIRECTIONS.has(m.direction as MemoryDirection)
+        ? (m.direction as MemoryDirection)
+        : "none";
+    const status: MemoryStatus =
+      typeof m.status === "string" &&
+      VALID_STATUSES.has(m.status as MemoryStatus)
+        ? (m.status as MemoryStatus)
+        : category === "ledger" || category === "bill"
+        ? "pending"
+        : "active";
+
+    memories.push({
+      id:
+        typeof m.id === "string" && m.id.trim()
+          ? m.id.trim()
+          : makeId("mem"),
+      contactId:
+        typeof m.contactId === "string" && m.contactId.trim()
+          ? m.contactId.trim()
+          : null,
+      contactName:
+        typeof m.contactName === "string" ? m.contactName.trim() : "",
+      category,
+      label: label || category,
+      detail: detail || label,
+      amount:
+        typeof m.amount === "number" && Number.isFinite(m.amount)
+          ? m.amount
+          : null,
+      direction,
+      eventDate: typeof m.eventDate === "string" ? m.eventDate.trim() : "",
+      status,
+      createdAt:
+        typeof m.createdAt === "number" && Number.isFinite(m.createdAt)
+          ? m.createdAt
+          : now,
+      updatedAt:
+        typeof m.updatedAt === "number" && Number.isFinite(m.updatedAt)
+          ? m.updatedAt
+          : now,
+    });
+  }
+
+  return {
+    app: "friday-assistant",
+    version: 1,
+    exportedAt:
+      typeof obj.exportedAt === "string"
+        ? obj.exportedAt
+        : new Date(now).toISOString(),
+    contacts,
+    memories,
+  };
+}
+
+export async function importVaultBackup(
+  payload: VaultBackupPayload,
+  mode: "merge" | "replace"
+): Promise<{ contactsImported: number; memoriesImported: number }> {
+  if (Platform.OS === "web") {
+    if (mode === "replace") {
+      const contactIdSet = new Set(payload.contacts.map((c) => c.id));
+      const cleanMemories = payload.memories.map((m) => ({
+        ...m,
+        contactId: m.contactId && contactIdSet.has(m.contactId) ? m.contactId : null,
+      }));
+      await writeWebStore(payload.contacts, cleanMemories);
+      return {
+        contactsImported: payload.contacts.length,
+        memoriesImported: cleanMemories.length,
+      };
+    }
+
+    const { contacts, memories } = await readWebStore();
+    const idMap = new Map<string, string>();
+    const contactById = new Map(contacts.map((c) => [c.id, c]));
+    const contactByName = new Map(
+      contacts.map((c) => [c.name.trim().toLowerCase(), c])
+    );
+
+    for (const incoming of payload.contacts) {
+      const existing =
+        contactById.get(incoming.id) ||
+        contactByName.get(incoming.name.trim().toLowerCase());
+      if (existing) {
+        idMap.set(incoming.id, existing.id);
+        if (!existing.phone && incoming.phone) existing.phone = incoming.phone;
+        if (!existing.relationship && incoming.relationship) {
+          existing.relationship = incoming.relationship;
+        }
+        if (!existing.birthday && incoming.birthday) {
+          existing.birthday = incoming.birthday;
+        }
+        if (!existing.notes && incoming.notes) existing.notes = incoming.notes;
+        existing.updatedAt = Math.max(existing.updatedAt, incoming.updatedAt);
+      } else {
+        contacts.push(incoming);
+        idMap.set(incoming.id, incoming.id);
+        contactById.set(incoming.id, incoming);
+        contactByName.set(incoming.name.trim().toLowerCase(), incoming);
+      }
+    }
+
+    const memById = new Map(memories.map((m) => [m.id, m]));
+    for (const incoming of payload.memories) {
+      const mappedContactId = incoming.contactId
+        ? idMap.get(incoming.contactId) ||
+          (contactById.has(incoming.contactId) ? incoming.contactId : null)
+        : null;
+      const existing = memById.get(incoming.id);
+      if (existing) {
+        existing.contactId = mappedContactId;
+        existing.contactName = incoming.contactName || existing.contactName;
+        existing.category = incoming.category;
+        existing.label = incoming.label;
+        existing.detail = incoming.detail;
+        existing.amount = incoming.amount;
+        existing.direction = incoming.direction;
+        existing.eventDate = incoming.eventDate;
+        existing.status = incoming.status;
+        existing.updatedAt = Math.max(existing.updatedAt, incoming.updatedAt);
+      } else {
+        const nextMem: MemoryRecord = { ...incoming, contactId: mappedContactId };
+        memories.push(nextMem);
+        memById.set(nextMem.id, nextMem);
+      }
+    }
+
+    await writeWebStore(contacts, memories);
+    return {
+      contactsImported: payload.contacts.length,
+      memoriesImported: payload.memories.length,
+    };
+  }
+
+  const db = await getDb();
+
+  if (mode === "replace") {
+    const contactIdSet = new Set(payload.contacts.map((c) => c.id));
+    await db.withTransactionAsync(async () => {
+      await db.runAsync("DELETE FROM memories");
+      await db.runAsync("DELETE FROM contacts");
+
+      for (const c of payload.contacts) {
+        await db.runAsync(
+          `INSERT INTO contacts (id, name, phone, relationship, birthday, notes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            c.id,
+            c.name,
+            c.phone,
+            c.relationship,
+            c.birthday,
+            c.notes,
+            c.createdAt,
+            c.updatedAt,
+          ]
+        );
+      }
+
+      for (const m of payload.memories) {
+        const safeContactId =
+          m.contactId && contactIdSet.has(m.contactId) ? m.contactId : null;
+        await db.runAsync(
+          `INSERT INTO memories (
+            id, contact_id, contact_name, category, label, detail, amount, direction, event_date, status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            m.id,
+            safeContactId,
+            m.contactName,
+            m.category,
+            m.label,
+            m.detail,
+            m.amount,
+            m.direction,
+            m.eventDate,
+            m.status,
+            m.createdAt,
+            m.updatedAt,
+          ]
+        );
+      }
+    });
+
+    return {
+      contactsImported: payload.contacts.length,
+      memoriesImported: payload.memories.length,
+    };
+  }
+
+  // Merge mode on SQLite
+  const existingContacts = await getAllContacts();
+  const idMap = new Map<string, string>();
+  const existingById = new Map(existingContacts.map((c) => [c.id, c]));
+  const existingByName = new Map(
+    existingContacts.map((c) => [c.name.trim().toLowerCase(), c])
+  );
+
+  await db.withTransactionAsync(async () => {
+    for (const incoming of payload.contacts) {
+      const matched =
+        existingById.get(incoming.id) ||
+        existingByName.get(incoming.name.trim().toLowerCase());
+
+      if (matched) {
+        idMap.set(incoming.id, matched.id);
+        await db.runAsync(
+          `UPDATE contacts
+           SET phone = ?, relationship = ?, birthday = ?, notes = ?, updated_at = ?
+           WHERE id = ?`,
+          [
+            matched.phone || incoming.phone,
+            matched.relationship || incoming.relationship,
+            matched.birthday || incoming.birthday,
+            matched.notes || incoming.notes,
+            Math.max(matched.updatedAt, incoming.updatedAt),
+            matched.id,
+          ]
+        );
+      } else {
+        idMap.set(incoming.id, incoming.id);
+        existingById.set(incoming.id, incoming);
+        existingByName.set(incoming.name.trim().toLowerCase(), incoming);
+        await db.runAsync(
+          `INSERT INTO contacts (id, name, phone, relationship, birthday, notes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            incoming.id,
+            incoming.name,
+            incoming.phone,
+            incoming.relationship,
+            incoming.birthday,
+            incoming.notes,
+            incoming.createdAt,
+            incoming.updatedAt,
+          ]
+        );
+      }
+    }
+
+    for (const incoming of payload.memories) {
+      const safeContactId = incoming.contactId
+        ? idMap.get(incoming.contactId) ||
+          (existingById.has(incoming.contactId) ? incoming.contactId : null)
+        : null;
+
+      await db.runAsync(
+        `INSERT INTO memories (
+          id, contact_id, contact_name, category, label, detail, amount, direction, event_date, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          contact_id = excluded.contact_id,
+          contact_name = excluded.contact_name,
+          category = excluded.category,
+          label = excluded.label,
+          detail = excluded.detail,
+          amount = excluded.amount,
+          direction = excluded.direction,
+          event_date = excluded.event_date,
+          status = excluded.status,
+          updated_at = MAX(memories.updated_at, excluded.updated_at)`,
+        [
+          incoming.id,
+          safeContactId,
+          incoming.contactName,
+          incoming.category,
+          incoming.label,
+          incoming.detail,
+          incoming.amount,
+          incoming.direction,
+          incoming.eventDate,
+          incoming.status,
+          incoming.createdAt,
+          incoming.updatedAt,
+        ]
+      );
+    }
+  });
+
+  return {
+    contactsImported: payload.contacts.length,
+    memoriesImported: payload.memories.length,
+  };
+}
